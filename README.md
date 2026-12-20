@@ -18,10 +18,4 @@
 .\gradlew.bat :app:testDebugUnitTest
 ```
 
-### Optional OAuth Credentials
-Catalog browsing (search, trending, popular, seasonal, details) on AniList and Kitsu works without credentials. To enable account login or MAL catalog requests, configure your client IDs in `gradle.properties` or environment variables:
-- `RUSTYNEKO_ANILIST_CLIENT_ID` (redirect URI: `rustyneko://anilist-callback`)
-- `RUSTYNEKO_MAL_CLIENT_ID` (redirect URI: `rustyneko://mal-callback`)
-- `RUSTYNEKO_KITSU_CLIENT_ID` / `RUSTYNEKO_KITSU_CLIENT_SECRET` (optional for Kitsu password grant)
-
 
