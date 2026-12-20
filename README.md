@@ -24,4 +24,4 @@ Catalog browsing (search, trending, popular, seasonal, details) on AniList and K
 - `RUSTYNEKO_MAL_CLIENT_ID` (redirect URI: `rustyneko://mal-callback`)
 - `RUSTYNEKO_KITSU_CLIENT_ID` / `RUSTYNEKO_KITSU_CLIENT_SECRET` (optional for Kitsu password grant)
 
-See [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md) for full setup instructions.
+
