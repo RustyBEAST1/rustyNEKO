@@ -1,0 +1,349 @@
+package com.rustyneko.app.data.repository
+
+import android.net.Uri
+import android.util.Base64
+import com.rustyneko.app.BuildConfig
+import com.rustyneko.app.core.AppError
+import com.rustyneko.app.core.AppResult
+import com.rustyneko.app.core.ProviderException
+import com.rustyneko.app.core.appCall
+import com.rustyneko.app.data.local.dao.ConnectedAccountDao
+import com.rustyneko.app.data.local.datastore.OAuthFlowStore
+import com.rustyneko.app.data.local.datastore.OAuthTokens
+import com.rustyneko.app.data.local.datastore.TokenVault
+import com.rustyneko.app.data.local.mapper.toDomain
+import com.rustyneko.app.data.local.mapper.toEntity
+import com.rustyneko.app.data.remote.OAuthTokenApi
+import com.rustyneko.app.data.remote.apiCall
+import com.rustyneko.app.data.remote.formBody
+import com.rustyneko.app.data.remote.long
+import com.rustyneko.app.data.remote.str
+import com.rustyneko.app.domain.model.AuthFlowType
+import com.rustyneko.app.domain.model.AuthLaunch
+import com.rustyneko.app.domain.model.ConnectedAccount
+import com.rustyneko.app.domain.model.Provider
+import com.rustyneko.app.domain.model.RemoteLibraryDataSource
+import com.rustyneko.app.domain.repository.AuthRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class AuthRepositoryImpl @Inject internal constructor(
+    private val connectedAccountDao: ConnectedAccountDao,
+    private val tokenVault: TokenVault,
+    private val oauthFlowStore: OAuthFlowStore,
+    private val oauthTokenApi: OAuthTokenApi,
+    private val remoteSources: Map<Provider, @JvmSuppressWildcards RemoteLibraryDataSource>,
+) : AuthRepository {
+
+    private val secureRandom = SecureRandom()
+
+    override fun observeAccounts(): Flow<List<ConnectedAccount>> =
+        connectedAccountDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getAccount(provider: Provider): ConnectedAccount? =
+        connectedAccountDao.get(provider)?.toDomain()
+
+    override suspend fun getConnectedProviders(): Set<Provider> =
+        connectedAccountDao.getProviders().toSet()
+
+    override suspend fun beginAuth(provider: Provider): AppResult<AuthLaunch> = appCall {
+        when (provider) {
+            Provider.ANILIST -> {
+                val clientId = BuildConfig.ANILIST_CLIENT_ID.trim()
+                if (clientId.isEmpty()) {
+                    throw ProviderException(
+                        AppError.Configuration(
+                            provider = Provider.ANILIST,
+                            detail = "AniList Client ID is not configured (RUSTYNEKO_ANILIST_CLIENT_ID in gradle.properties).",
+                        ),
+                    )
+                }
+                val state = randomToken(24)
+                oauthFlowStore.savePending(Provider.ANILIST, state, null, System.currentTimeMillis())
+                val authUrl = Uri.parse("https://anilist.co/api/v2/oauth/authorize")
+                    .buildUpon()
+                    .appendQueryParameter("client_id", clientId)
+                    .appendQueryParameter("response_type", "token")
+                    .build()
+                    .toString()
+                AuthLaunch(
+                    provider = Provider.ANILIST,
+                    flowType = AuthFlowType.BROWSER_REDIRECT,
+                    authorizationUrl = authUrl,
+                )
+            }
+
+            Provider.MYANIMELIST -> {
+                val clientId = BuildConfig.MAL_CLIENT_ID.trim()
+                if (clientId.isEmpty()) {
+                    throw ProviderException(
+                        AppError.Configuration(
+                            provider = Provider.MYANIMELIST,
+                            detail = "MyAnimeList Client ID is not configured (RUSTYNEKO_MAL_CLIENT_ID in gradle.properties).",
+                        ),
+                    )
+                }
+                val state = randomToken(24)
+                // MAL supports PKCE "plain" code_challenge (43..128 chars)
+                val codeVerifier = randomToken(64)
+                oauthFlowStore.savePending(Provider.MYANIMELIST, state, codeVerifier, System.currentTimeMillis())
+                val authUrl = Uri.parse("https://myanimelist.net/v1/oauth2/authorize")
+                    .buildUpon()
+                    .appendQueryParameter("response_type", "code")
+                    .appendQueryParameter("client_id", clientId)
+                    .appendQueryParameter("state", state)
+                    .appendQueryParameter("redirect_uri", BuildConfig.MAL_REDIRECT_URI)
+                    .appendQueryParameter("code_challenge", codeVerifier)
+                    .appendQueryParameter("code_challenge_method", "plain")
+                    .build()
+                    .toString()
+                AuthLaunch(
+                    provider = Provider.MYANIMELIST,
+                    flowType = AuthFlowType.BROWSER_REDIRECT,
+                    authorizationUrl = authUrl,
+                )
+            }
+
+            Provider.KITSU -> {
+                AuthLaunch(
+                    provider = Provider.KITSU,
+                    flowType = AuthFlowType.CREDENTIAL_EXCHANGE,
+                    message = "Sign in with your Kitsu email or username and password.",
+                )
+            }
+        }
+    }
+
+    override suspend fun handleRedirect(uri: String): AppResult<ConnectedAccount> = appCall {
+        val parsedUri = Uri.parse(uri)
+        val host = parsedUri.host.orEmpty().lowercase()
+        val provider = when {
+            host.contains("anilist") -> Provider.ANILIST
+            host.contains("mal") -> Provider.MYANIMELIST
+            else -> oauthFlowStore.getPending()?.provider
+                ?: throw ProviderException(AppError.Validation("redirect", "Unknown OAuth callback target: $uri"))
+        }
+
+        val errorParam = parsedUri.getQueryParameter("error")
+        if (!errorParam.isNullOrBlank()) {
+            oauthFlowStore.clear()
+            throw ProviderException(AppError.Unauthorized(provider))
+        }
+
+        when (provider) {
+            Provider.ANILIST -> {
+                // AniList implicit grant returns token in URL fragment (#access_token=...&expires_in=...)
+                val fragmentParams = parseFragment(parsedUri.fragment)
+                val accessToken = fragmentParams["access_token"]
+                    ?: parsedUri.getQueryParameter("access_token")
+                    ?: throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
+                val expiresIn = (fragmentParams["expires_in"] ?: parsedUri.getQueryParameter("expires_in"))?.toLongOrNull()
+                val expiresAt = expiresIn?.let { System.currentTimeMillis() + it * 1000L }
+                oauthFlowStore.clear()
+                completeSignIn(
+                    provider = Provider.ANILIST,
+                    tokens = OAuthTokens(accessToken = accessToken, expiresAt = expiresAt),
+                )
+            }
+
+            Provider.MYANIMELIST -> {
+                val pending = oauthFlowStore.getPending()
+                val state = parsedUri.getQueryParameter("state")
+                if (pending == null || pending.provider != Provider.MYANIMELIST || pending.state != state) {
+                    oauthFlowStore.clear()
+                    throw ProviderException(AppError.Unauthorized(Provider.MYANIMELIST))
+                }
+                val code = parsedUri.getQueryParameter("code")
+                    ?: throw ProviderException(AppError.Unauthorized(Provider.MYANIMELIST))
+                val verifier = pending.codeVerifier
+                    ?: throw ProviderException(AppError.Unauthorized(Provider.MYANIMELIST))
+                oauthFlowStore.clear()
+
+                val tokenResp = apiCall(Provider.MYANIMELIST) {
+                    oauthTokenApi.token(
+                        url = "https://myanimelist.net/v1/oauth2/token",
+                        fields = formBody(
+                            mapOf(
+                                "client_id" to BuildConfig.MAL_CLIENT_ID,
+                                "grant_type" to "authorization_code",
+                                "code" to code,
+                                "redirect_uri" to BuildConfig.MAL_REDIRECT_URI,
+                                "code_verifier" to verifier,
+                            ),
+                        ),
+                        headers = emptyMap(),
+                    )
+                }
+                val accessToken = tokenResp.str("access_token")
+                    ?: throw ProviderException(AppError.Parse(Provider.MYANIMELIST, "Missing access_token"))
+                val refreshToken = tokenResp.str("refresh_token")
+                val expiresIn = tokenResp.long("expires_in")
+                val expiresAt = expiresIn?.let { System.currentTimeMillis() + it * 1000L }
+                completeSignIn(
+                    provider = Provider.MYANIMELIST,
+                    tokens = OAuthTokens(
+                        accessToken = accessToken,
+                        refreshToken = refreshToken,
+                        expiresAt = expiresAt,
+                    ),
+                )
+            }
+
+            Provider.KITSU -> throw ProviderException(AppError.Validation("provider", "Kitsu does not use browser redirect"))
+        }
+    }
+
+    override suspend fun signInWithPassword(
+        provider: Provider,
+        username: String,
+        password: String,
+    ): AppResult<ConnectedAccount> = appCall {
+        if (provider != Provider.KITSU) {
+            throw ProviderException(AppError.Validation("provider", "$provider does not support password login"))
+        }
+        if (username.isBlank() || password.isBlank()) {
+            throw ProviderException(AppError.Validation("credentials", "Email/username and password are required."))
+        }
+        val fields = buildMap<String, String?> {
+            put("grant_type", "password")
+            put("username", username.trim())
+            put("password", password)
+            BuildConfig.KITSU_CLIENT_ID.trim().takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
+            BuildConfig.KITSU_CLIENT_SECRET.trim().takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
+        }
+        val tokenResp = apiCall(Provider.KITSU) {
+            oauthTokenApi.token(
+                url = "https://kitsu.io/api/oauth/token",
+                fields = formBody(fields),
+                headers = emptyMap(),
+            )
+        }
+        val accessToken = tokenResp.str("access_token")
+            ?: throw ProviderException(AppError.Unauthorized(Provider.KITSU))
+        val refreshToken = tokenResp.str("refresh_token")
+        val expiresIn = tokenResp.long("expires_in")
+        val expiresAt = expiresIn?.let { System.currentTimeMillis() + it * 1000L }
+        completeSignIn(
+            provider = Provider.KITSU,
+            tokens = OAuthTokens(
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                expiresAt = expiresAt,
+            ),
+        )
+    }
+
+    override suspend fun refreshAccount(provider: Provider): AppResult<ConnectedAccount> = appCall {
+        val currentToken = getValidAccessToken(provider)
+            ?: throw ProviderException(AppError.Unauthorized(provider))
+        val source = remoteSources[provider]
+            ?: throw ProviderException(AppError.Configuration(provider, "Missing remote source"))
+        val remoteAccount = source.fetchCurrentAccount(currentToken)
+        val existing = connectedAccountDao.get(provider)?.toDomain()
+        val updated = ConnectedAccount(
+            provider = provider,
+            remoteUserId = remoteAccount.userId,
+            username = remoteAccount.username,
+            avatarUrl = remoteAccount.avatarUrl,
+            tokenExpiresAt = existing?.tokenExpiresAt,
+            connectedAt = existing?.connectedAt ?: System.currentTimeMillis(),
+            scopes = existing?.scopes.orEmpty(),
+        )
+        connectedAccountDao.upsert(updated.toEntity())
+        updated
+    }
+
+    override suspend fun disconnect(provider: Provider) {
+        tokenVault.clear(provider)
+        connectedAccountDao.delete(provider)
+    }
+
+    override suspend fun getAccessToken(provider: Provider): AppResult<String> = appCall {
+        getValidAccessToken(provider)
+            ?: throw ProviderException(AppError.Unauthorized(provider))
+    }
+
+    private suspend fun getValidAccessToken(provider: Provider): String? {
+        val access = tokenVault.getAccessToken(provider) ?: return null
+        val account = connectedAccountDao.get(provider)
+        val expiresAt = account?.tokenExpiresAt
+        if (expiresAt != null && expiresAt - System.currentTimeMillis() < 60_000L) {
+            val refresh = tokenVault.getRefreshToken(provider)
+            if (!refresh.isNullOrBlank()) {
+                return runCatching { refreshOAuthToken(provider, refresh) }.getOrNull() ?: access
+            }
+        }
+        return access
+    }
+
+    private suspend fun refreshOAuthToken(provider: Provider, refreshToken: String): String {
+        val url = when (provider) {
+            Provider.MYANIMELIST -> "https://myanimelist.net/v1/oauth2/token"
+            Provider.KITSU -> "https://kitsu.io/api/oauth/token"
+            Provider.ANILIST -> throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
+        }
+        val fields = buildMap<String, String?> {
+            put("grant_type", "refresh_token")
+            put("refresh_token", refreshToken)
+            if (provider == Provider.MYANIMELIST) {
+                put("client_id", BuildConfig.MAL_CLIENT_ID)
+            } else if (provider == Provider.KITSU) {
+                BuildConfig.KITSU_CLIENT_ID.trim().takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
+                BuildConfig.KITSU_CLIENT_SECRET.trim().takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
+            }
+        }
+        val tokenResp = apiCall(provider) {
+            oauthTokenApi.token(url = url, fields = formBody(fields), headers = emptyMap())
+        }
+        val newAccess = tokenResp.str("access_token")
+            ?: throw ProviderException(AppError.Unauthorized(provider))
+        val newRefresh = tokenResp.str("refresh_token") ?: refreshToken
+        val expiresAt = tokenResp.long("expires_in")?.let { System.currentTimeMillis() + it * 1000L }
+        tokenVault.saveTokens(
+            provider,
+            OAuthTokens(accessToken = newAccess, refreshToken = newRefresh, expiresAt = expiresAt),
+        )
+        connectedAccountDao.get(provider)?.let { existing ->
+            connectedAccountDao.upsert(existing.copy(tokenExpiresAt = expiresAt))
+        }
+        return newAccess
+    }
+
+    private suspend fun completeSignIn(provider: Provider, tokens: OAuthTokens): ConnectedAccount {
+        tokenVault.saveTokens(provider, tokens)
+        val source = remoteSources[provider]
+            ?: throw ProviderException(AppError.Configuration(provider, "Missing remote source"))
+        val remote = source.fetchCurrentAccount(tokens.accessToken)
+        val account = ConnectedAccount(
+            provider = provider,
+            remoteUserId = remote.userId,
+            username = remote.username,
+            avatarUrl = remote.avatarUrl,
+            tokenExpiresAt = tokens.expiresAt,
+            connectedAt = System.currentTimeMillis(),
+            scopes = tokens.scopes,
+        )
+        connectedAccountDao.upsert(account.toEntity())
+        return account
+    }
+
+    private fun parseFragment(fragment: String?): Map<String, String> {
+        if (fragment.isNullOrBlank()) return emptyMap()
+        return fragment.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null
+            else Uri.decode(pair.substring(0, idx)) to Uri.decode(pair.substring(idx + 1))
+        }.toMap()
+    }
+
+    private fun randomToken(byteLength: Int): String {
+        val bytes = ByteArray(byteLength)
+        secureRandom.nextBytes(bytes)
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            .take(byteLength.coerceAtLeast(43))
+    }
+}

@@ -1,0 +1,124 @@
+package com.rustyneko.app.data.remote
+
+import com.rustyneko.app.data.remote.anilist.AniListMapper
+import com.rustyneko.app.data.remote.kitsu.KitsuMapper
+import com.rustyneko.app.data.remote.mal.MalMapper
+import com.rustyneko.app.domain.model.AnimeFormat
+import com.rustyneko.app.domain.model.AnimeSeason
+import com.rustyneko.app.domain.model.Provider
+import com.rustyneko.app.domain.model.TrackingStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+
+class MappersTest {
+
+    @Test
+    fun `AniListMapper parses anime media payload`() {
+        val json = parseJsonObject(
+            """
+            {
+              "id": 154587,
+              "idMal": 52991,
+              "title": {
+                "romaji": "Sousou no Frieren",
+                "english": "Frieren: Beyond Journey's End",
+                "native": "葬送のフリーレン"
+              },
+              "format": "TV",
+              "season": "FALL",
+              "seasonYear": 2023,
+              "episodes": 28,
+              "status": "FINISHED",
+              "averageScore": 91,
+              "genres": ["Adventure", "Drama", "Fantasy"],
+              "coverImage": {
+                "extraLarge": "https://img.example.com/xl.jpg",
+                "large": "https://img.example.com/l.jpg"
+              },
+              "bannerImage": "https://img.example.com/banner.jpg",
+              "studios": { "nodes": [{ "name": "Madhouse" }] }
+            }
+            """.trimIndent(),
+        )
+
+        val anime = AniListMapper.toAnime(json)
+        assertNotNull(anime)
+        assertEquals(154587, anime?.anilistId)
+        assertEquals(52991, anime?.malId)
+        assertEquals("Sousou no Frieren", anime?.preferredTitle)
+        assertEquals("Frieren: Beyond Journey's End", anime?.englishTitle)
+        assertEquals(AnimeFormat.TV, anime?.format)
+        assertEquals(AnimeSeason.FALL, anime?.season)
+        assertEquals(2023, anime?.releaseYear)
+        assertEquals(28, anime?.episodeCount)
+        assertEquals(9.1, anime?.averageRating ?: 0.0, 0.01)
+        assertEquals(listOf("Madhouse"), anime?.studios)
+    }
+
+    @Test
+    fun `MalMapper parses anime node and list status`() {
+        val json = parseJsonObject(
+            """
+            {
+              "node": {
+                "id": 1,
+                "title": "Cowboy Bebop",
+                "main_picture": {
+                  "large": "https://cdn.myanimelist.net/images/anime/4/19644l.jpg",
+                  "medium": "https://cdn.myanimelist.net/images/anime/4/19644.jpg"
+                },
+                "media_type": "tv",
+                "num_episodes": 26,
+                "mean": 8.75,
+                "start_season": { "year": 1998, "season": "spring" }
+              },
+              "list_status": {
+                "status": "completed",
+                "num_episodes_watched": 26,
+                "score": 9
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val track = MalMapper.toRemoteTrack(json)
+        assertNotNull(track)
+        assertEquals(Provider.MYANIMELIST, track?.provider)
+        assertEquals(TrackingStatus.COMPLETED, track?.status)
+        assertEquals(26, track?.progress)
+        assertEquals(9.0, track?.rating ?: 0.0, 0.01)
+        assertEquals(AnimeSeason.SPRING, track?.anime?.season)
+    }
+
+    @Test
+    fun `KitsuMapper parses anime resource`() {
+        val json = parseJsonObject(
+            """
+            {
+              "id": "12",
+              "type": "anime",
+              "attributes": {
+                "canonicalTitle": "Fullmetal Alchemist: Brotherhood",
+                "titles": { "en": "Fullmetal Alchemist: Brotherhood", "ja_jp": "鋼の錬金術師" },
+                "subtype": "TV",
+                "episodeCount": 64,
+                "averageRating": "91.4",
+                "status": "finished",
+                "startDate": "2009-04-05",
+                "posterImage": { "large": "https://media.kitsu.app/poster.jpg" },
+                "coverImage": { "large": "https://media.kitsu.app/cover.jpg" }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val anime = KitsuMapper.toAnime(json)
+        assertNotNull(anime)
+        assertEquals("12", anime?.kitsuId)
+        assertEquals(64, anime?.episodeCount)
+        assertEquals(9.14, anime?.averageRating ?: 0.0, 0.01)
+        assertEquals(2009, anime?.releaseYear)
+        assertEquals(AnimeSeason.SPRING, anime?.season)
+    }
+}
