@@ -2,6 +2,7 @@ package com.rustyneko.app.data.artwork
 
 import com.rustyneko.app.domain.artwork.ArtworkCandidate
 import com.rustyneko.app.domain.artwork.ArtworkKind
+import com.rustyneko.app.domain.artwork.ArtworkPolicy
 import com.rustyneko.app.domain.model.Anime
 import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
@@ -12,7 +13,7 @@ import javax.inject.Singleton
 
 /**
  * Stremio Addon Protocol interface for BetterPosters (community.betterposters v1.0.0)
- * used for IMDb ID lookup, paired with the exclusive poster-qa endpoint:
+ * paired with the primary poster endpoint:
  * https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg
  */
 interface BetterPosterApi {
@@ -41,17 +42,23 @@ class BetterPosterProvider @Inject constructor(
 ) {
     suspend fun resolvePoster(anime: Anime, forceRefresh: Boolean = false): PosterResolution {
         val imdbId = imdbIdResolver.resolveImdbId(anime, forceRefresh = forceRefresh)
-        val posterUrl = BetterPosterUrl.forImdb(imdbId)
+        val primaryUrl = BetterPosterUrl.forImdb(imdbId)
+        val fallbackUrl = verifiedFallbackUrl(anime)
         return PosterResolution(
             animeId = anime.id,
             imdbId = imdbId,
-            posterUrl = posterUrl,
+            primaryUrl = primaryUrl,
+            fallbackUrl = fallbackUrl,
             resolvedAt = System.currentTimeMillis(),
         )
     }
 
+    fun verifiedFallbackUrl(anime: Anime): String? =
+        listOfNotNull(anime.posterImage, anime.coverImage, anime.bannerImage)
+            .firstOrNull { ArtworkPolicy.isValidImageUrl(it) }
+
     fun toCandidate(anime: Anime, resolution: PosterResolution): ArtworkCandidate? {
-        val url = BetterPosterUrl.sanitized(resolution.posterUrl) ?: return null
+        val url = BetterPosterUrl.sanitized(resolution.primaryUrl) ?: return null
         return ArtworkCandidate(
             url = url,
             kind = ArtworkKind.POSTER,
@@ -60,10 +67,5 @@ class BetterPosterProvider @Inject constructor(
             height = 1500,
             label = "betterposter-qa",
         )
-    }
-
-    companion object {
-        const val BASE_URL =
-            "https://btttr.cc/RYxBCoAgFETvMmu7gFeJFh8VCTRFf4sQ7x5q5u7NzGMKFDG5YDPkDkdsMm8eYmKGAAdNTy8HrY4goII_L9vnD_PCJnAyl57KH5oUQ7wdpT5MHucRh4A3TJCl1hc/"
     }
 }

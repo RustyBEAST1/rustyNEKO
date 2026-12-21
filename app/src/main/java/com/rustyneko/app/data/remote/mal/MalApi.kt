@@ -1,6 +1,7 @@
 package com.rustyneko.app.data.remote.mal
 
-import com.rustyneko.app.BuildConfig
+import android.util.Log
+import com.rustyneko.app.core.ApiConfig
 import com.rustyneko.app.core.AppError
 import com.rustyneko.app.core.ProviderException
 import com.rustyneko.app.data.remote.apiCall
@@ -96,16 +97,21 @@ class MalClient @Inject internal constructor(
     private val api: MalApi,
 ) {
     private fun requireClientId(): String {
-        val id = BuildConfig.MAL_CLIENT_ID.trim()
+        val id = ApiConfig.malClientId
         if (id.isEmpty()) {
+            Log.w(TAG, "MAL Client ID missing: set MAL_CLIENT_ID or RUSTYNEKO_MAL_CLIENT_ID in secrets.properties / local.properties / env.")
             throw ProviderException(
                 AppError.Configuration(
                     provider = Provider.MYANIMELIST,
-                    detail = "MyAnimeList Client ID is not configured (RUSTYNEKO_MAL_CLIENT_ID).",
+                    detail = "MyAnimeList requires a Client ID in local configuration. Try AniList or Kitsu in the meantime.",
                 ),
             )
         }
         return id
+    }
+
+    companion object {
+        private const val TAG = "MalClient"
     }
 
     suspend fun search(query: String, limit: Int, offset: Int): JsonObject =

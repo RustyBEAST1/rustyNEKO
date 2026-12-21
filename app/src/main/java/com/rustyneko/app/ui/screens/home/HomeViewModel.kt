@@ -40,6 +40,7 @@ data class HomeUiState(
     val isLoading: Boolean = true,
     val provider: Provider = Provider.ANILIST,
     val featured: Anime? = null,
+    val featuredItems: List<Anime> = emptyList(),
     val featuredAtmosphere: AnimeAtmosphere? = null,
     val trending: List<Anime> = emptyList(),
     val popular: List<Anime> = emptyList(),
@@ -78,10 +79,12 @@ class HomeViewModel @Inject constructor(
         observeLibrary(LibraryQuery(status = TrackingStatus.WATCHING, sort = LibrarySort.UPDATED_DESC)),
         observeLibrary(LibraryQuery(sort = LibrarySort.UPDATED_DESC)),
     ) { feed, atmosphere, watching, allLibrary ->
+        val featuredList = feed.trending.ifEmpty { feed.popular }.take(6)
         HomeUiState(
             isLoading = feed.isLoading,
             provider = feed.provider,
-            featured = feed.trending.firstOrNull() ?: feed.popular.firstOrNull(),
+            featured = featuredList.firstOrNull(),
+            featuredItems = featuredList,
             featuredAtmosphere = atmosphere,
             trending = feed.trending,
             popular = feed.popular,
@@ -133,12 +136,11 @@ class HomeViewModel @Inject constructor(
             val hero = trendingList.firstOrNull() ?: popularList.firstOrNull()
             if (hero != null) {
                 val resolvedHeroArt = (resolveArtwork(hero.id) as? AppResult.Success)?.data
-                val resolvedUrl = BetterPosterUrl.sanitized(resolvedHeroArt?.poster?.url)
+                val resolvedUrl = resolvedHeroArt?.poster?.url
+                    ?: hero.posterImage
+                    ?: hero.coverImage
+                    ?: hero.bannerImage
                 if (resolvedUrl != null) {
-                    val updatedHero = hero.copy(posterImage = resolvedUrl)
-                    feedState.value = feedState.value.copy(
-                        trending = trendingList.map { if (it.id == hero.id) updatedHero else it },
-                    )
                     extractAtmosphere(resolvedUrl)
                 }
             }
@@ -148,8 +150,8 @@ class HomeViewModel @Inject constructor(
             for (anime in toEnrich) {
                 if (anime.id == 0L) continue
                 val res = (resolveArtwork(anime.id) as? AppResult.Success)?.data ?: continue
-                val newPoster = BetterPosterUrl.sanitized(res.poster?.url) ?: continue
-                if (newPoster != anime.posterImage) {
+                val newPoster = res.poster?.url ?: continue
+                if (BetterPosterUrl.isBetterPosterUrl(newPoster) && newPoster != anime.posterImage) {
                     feedState.value = feedState.value.copy(
                         trending = feedState.value.trending.map { if (it.id == anime.id) it.copy(posterImage = newPoster) else it },
                         seasonal = feedState.value.seasonal.map { if (it.id == anime.id) it.copy(posterImage = newPoster) else it },

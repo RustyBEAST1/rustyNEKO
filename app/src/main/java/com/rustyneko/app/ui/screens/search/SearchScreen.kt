@@ -1,18 +1,18 @@
 package com.rustyneko.app.ui.screens.search
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +32,10 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +45,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.ui.components.AnimePosterCard
+import com.rustyneko.app.ui.components.AnimePosterSkeleton
 import com.rustyneko.app.ui.components.EmptyStateView
 import com.rustyneko.app.ui.components.ErrorStateView
 import com.rustyneko.app.ui.components.GlassPillChip
@@ -63,6 +68,19 @@ fun SearchScreen(
     val spacing = LocalAppSpacing.current
     val gridState = rememberLazyGridState()
     val gridCells = gridCellsFor(appearance, dims)
+
+    val shouldPrefetch = remember {
+        derivedStateOf {
+            val total = gridState.layoutInfo.totalItemsCount
+            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 4
+        }
+    }
+    LaunchedEffect(shouldPrefetch.value, state.hasNextPage, state.isLoadingMore) {
+        if (shouldPrefetch.value && state.hasNextPage && !state.isLoadingMore) {
+            viewModel.loadNextPage()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -215,6 +233,25 @@ fun SearchScreen(
                             onClick = { onOpenAnime(anime.id) },
                             cardWidth = dims.posterWidth,
                         )
+                    }
+
+                    if (state.isLoadingMore) {
+                        items(3, contentType = { "poster_skeleton" }) {
+                            AnimePosterSkeleton()
+                        }
+                    } else if (state.hasNextPage) {
+                        item(span = { GridItemSpan(maxLineSpan) }, contentType = "load_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Button(onClick = viewModel::loadNextPage, shape = CircleShape) {
+                                    Text("Load More")
+                                }
+                            }
+                        }
                     }
                 }
             }

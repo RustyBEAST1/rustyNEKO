@@ -156,9 +156,11 @@ class AnimeDetailsViewModel @Inject constructor(
     }
 
     private fun extractAtmosphereFor(anime: Anime) {
-        val url = BetterPosterUrl.sanitized(artworkState.value?.poster?.url)
+        val url = artworkState.value?.poster?.url
             ?: BetterPosterUrl.forImdb(anime.imdbId)
-            ?: BetterPosterUrl.sanitized(anime.posterImage)
+            ?: anime.posterImage
+            ?: anime.coverImage
+            ?: anime.bannerImage
             ?: return
 
         AtmosphereExtractor.getCached(url)?.let {

@@ -1,7 +1,9 @@
 package com.rustyneko.app.ui.screens.search
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rustyneko.app.core.AppError
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.userMessage
 import com.rustyneko.app.data.repository.PreferencesRepositoryImpl
@@ -24,8 +26,11 @@ data class SearchUiState(
     val provider: Provider = Provider.ANILIST,
     val selectedGenre: String? = null,
     val results: List<Anime> = emptyList(),
+    val page: Int = 1,
+    val hasNextPage: Boolean = false,
     val history: List<String> = emptyList(),
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
 ) {
@@ -47,6 +52,8 @@ class SearchViewModel @Inject constructor(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var debounceJob: Job? = null
+    private var searchJob: Job? = null
+    private var activeRequestKey: String? = null
 
     init {
         preferencesRepository.observeSearchHistory()
@@ -65,11 +72,16 @@ class SearchViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(query = newQuery)
         debounceJob?.cancel()
         if (newQuery.trim().length < 2) {
+            searchJob?.cancel()
+            activeRequestKey = null
             if (newQuery.isBlank()) {
                 _uiState.value = _uiState.value.copy(
                     results = emptyList(),
+                    page = 1,
+                    hasNextPage = false,
                     hasSearched = false,
                     isLoading = false,
+                    isLoadingMore = false,
                     errorMessage = null,
                 )
             }
@@ -77,7 +89,7 @@ class SearchViewModel @Inject constructor(
         }
         debounceJob = viewModelScope.launch {
             delay(350L)
-            executeSearch(newQuery.trim(), saveHistory = false)
+            launchSearch(newQuery.trim(), page = 1, saveHistory = false)
         }
     }
 
@@ -85,17 +97,20 @@ class SearchViewModel @Inject constructor(
         val q = _uiState.value.query.trim()
         if (q.isEmpty()) return
         debounceJob?.cancel()
-        viewModelScope.launch {
-            executeSearch(q, saveHistory = true)
-        }
+        launchSearch(q, page = 1, saveHistory = true)
+    }
+
+    fun loadNextPage() {
+        val s = _uiState.value
+        val q = s.query.trim()
+        if (q.length < 2 || s.isLoading || s.isLoadingMore || !s.hasNextPage) return
+        launchSearch(q, page = s.page + 1, saveHistory = false)
     }
 
     fun selectHistory(term: String) {
-        _uiState.value = _uiState.value.copy(query = term)
+        _uiState.value = _uiState.value.copy(query = term, selectedGenre = null)
         debounceJob?.cancel()
-        viewModelScope.launch {
-            executeSearch(term, saveHistory = true)
-        }
+        launchSearch(term, page = 1, saveHistory = true)
     }
 
     fun clearHistory() {
@@ -106,10 +121,20 @@ class SearchViewModel @Inject constructor(
 
     fun selectProvider(provider: Provider) {
         if (provider == _uiState.value.provider) return
-        _uiState.value = _uiState.value.copy(provider = provider)
+        debounceJob?.cancel()
+        searchJob?.cancel()
+        activeRequestKey = null
+        _uiState.value = _uiState.value.copy(
+            provider = provider,
+            selectedGenre = null,
+            results = emptyList(),
+            page = 1,
+            hasNextPage = false,
+            errorMessage = null,
+        )
         val q = _uiState.value.query.trim()
         if (q.length >= 2) {
-            viewModelScope.launch { executeSearch(q, saveHistory = false) }
+            launchSearch(q, page = 1, saveHistory = false)
         }
     }
 
@@ -118,28 +143,66 @@ class SearchViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(selectedGenre = next)
     }
 
-    private suspend fun executeSearch(query: String, saveHistory: Boolean) {
-        _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-        if (saveHistory) {
-            preferencesRepository.addSearchQuery(query)
+    private fun launchSearch(query: String, page: Int, saveHistory: Boolean) {
+        val provider = _uiState.value.provider
+        val key = "$provider:$query:$page"
+        if (page > 1 && key == activeRequestKey) return
+        if (page == 1) {
+            searchJob?.cancel()
         }
-        when (val result = searchAnime(query, _uiState.value.provider)) {
-            is AppResult.Success -> {
-                _uiState.value = _uiState.value.copy(
-                    results = result.data.items,
-                    isLoading = false,
-                    hasSearched = true,
-                    errorMessage = null,
-                )
-            }
+        activeRequestKey = key
 
-            is AppResult.Failure -> {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    hasSearched = true,
-                    errorMessage = result.error.userMessage(),
-                )
+        searchJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isLoading = page == 1,
+                isLoadingMore = page > 1,
+                errorMessage = if (page == 1) null else _uiState.value.errorMessage,
+            )
+            if (saveHistory) {
+                preferencesRepository.addSearchQuery(query)
+            }
+            when (val result = searchAnime(query, provider, page)) {
+                is AppResult.Success -> {
+                    val combined = if (page == 1) {
+                        result.data.items
+                    } else {
+                        (_uiState.value.results + result.data.items).distinctBy { "${it.id}:${it.title}" }
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        results = combined,
+                        page = page,
+                        hasNextPage = result.data.hasNextPage,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        hasSearched = true,
+                        errorMessage = null,
+                    )
+                }
+
+                is AppResult.Failure -> {
+                    Log.w(TAG, "Search failed for provider=$provider query='$query': ${result.error.userMessage()}")
+                    val friendly = when (result.error) {
+                        is AppError.Configuration ->
+                            "${provider.displayName} search is currently unavailable on this build. Try AniList or Kitsu."
+                        is AppError.Unauthorized ->
+                            "${provider.displayName} session expired. Please reconnect in Settings."
+                        else -> result.error.userMessage()
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        hasSearched = true,
+                        errorMessage = if (page == 1) friendly else _uiState.value.errorMessage,
+                    )
+                }
+            }
+            if (activeRequestKey == key) {
+                activeRequestKey = null
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "SearchViewModel"
     }
 }

@@ -3,7 +3,6 @@ package com.rustyneko.app.data.artwork
 import com.rustyneko.app.data.local.dao.AnimeDao
 import com.rustyneko.app.data.local.entity.AnimeEntity
 import com.rustyneko.app.data.remote.NetworkJson
-import com.rustyneko.app.domain.artwork.ArtworkResolver
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeFormat
 import com.rustyneko.app.domain.model.Provider
@@ -17,7 +16,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import retrofit2.Retrofit
@@ -34,15 +32,16 @@ class BetterPosterProviderTest {
     fun setup() {
         server = MockWebServer()
         server.start()
-        val api = Retrofit.Builder()
+        val retrofit = Retrofit.Builder()
             .baseUrl(server.url("/"))
             .client(OkHttpClient())
             .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
             .build()
-            .create(BetterPosterApi::class.java)
+        val api = retrofit.create(BetterPosterApi::class.java)
+        val cinemeta = retrofit.create(CinemetaApi::class.java)
         fakeDao = FakeAnimeDao()
         cache = PosterCache(fakeDao)
-        val imdbIdResolver = ImdbIdResolver(api, cache)
+        val imdbIdResolver = ImdbIdResolver(api, cinemeta, cache)
         val provider = BetterPosterProvider(imdbIdResolver)
         val resolver = PosterResolver(cache, provider)
         repository = BetterPosterRepository(fakeDao, cache, resolver)
@@ -54,7 +53,7 @@ class BetterPosterProviderTest {
     }
 
     @Test
-    fun `resolves IMDb ID from TMDB meta links and produces exclusive poster-qa URL`() = runTest {
+    fun `resolves IMDb ID from TMDB meta links and produces BetterPoster primary plus provider fallback`() = runTest {
         server.enqueue(MockResponse().setBody("""{"metas":[]}"""))
         server.enqueue(MockResponse().setBody("""{"metas":[]}"""))
         server.enqueue(
@@ -96,22 +95,61 @@ class BetterPosterProviderTest {
             englishTitle = "Frieren: Beyond Journey's End",
             releaseYear = 2023,
             format = AnimeFormat.TV,
+            posterImage = "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587.jpg",
             sourceProvider = Provider.ANILIST,
         )
 
         val res = repository.resolvePoster(anime)
         assertEquals("tt22248376", res.imdbId)
-        assertEquals("https://btttr.cc/poster-qa/imdb/poster-default/tt22248376.jpg", res.posterUrl)
+        assertEquals("https://btttr.cc/poster-qa/imdb/poster-default/tt22248376.jpg", res.primaryUrl)
+        assertEquals("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587.jpg", res.fallbackUrl)
         assertEquals("tt22248376", fakeDao.persistedImdb[101L])
 
-        // Second call uses in-memory cache without additional HTTP requests
-        val cached = repository.resolvePoster(anime)
-        assertEquals(res, cached)
-        assertEquals(4, server.requestCount)
+        // Marking BetterPoster URL failed seamlessly switches posterUrl to verified fallback
+        repository.markBetterPosterFailed(res.primaryUrl)
+        val afterError = repository.resolvePoster(anime)
+        assertNull(afterError.primaryUrl)
+        assertEquals("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx154587.jpg", afterError.posterUrl)
     }
 
     @Test
-    fun `rejects wrong-year match and never falls back to AniList poster`() = runTest {
+    fun `falls back to Cinemeta IMDb lookup when BetterPosters search misses`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"metas":[]}""")) // topAnime
+        server.enqueue(MockResponse().setBody("""{"metas":[]}""")) // comingAnime
+        server.enqueue(MockResponse().setBody("""{"metas":[]}""")) // bp-search
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "metas": [
+                    {
+                      "id": "tt0213338",
+                      "type": "series",
+                      "name": "Cowboy Bebop",
+                      "releaseInfo": "1998",
+                      "genres": ["Animation", "Action"]
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        val anime = Anime(
+            id = 404L,
+            title = "Cowboy Bebop",
+            releaseYear = 1998,
+            format = AnimeFormat.TV,
+            sourceProvider = Provider.ANILIST,
+        )
+
+        val res = repository.resolvePoster(anime)
+        assertEquals("tt0213338", res.imdbId)
+        assertEquals("https://btttr.cc/poster-qa/imdb/poster-default/tt0213338.jpg", res.primaryUrl)
+    }
+
+    @Test
+    fun `rejects wrong-year match and uses verified AniList fallback instead of wrong poster`() = runTest {
         server.enqueue(MockResponse().setBody("""{"metas":[]}"""))
         server.enqueue(MockResponse().setBody("""{"metas":[]}"""))
         server.enqueue(
@@ -130,6 +168,7 @@ class BetterPosterProviderTest {
                 """.trimIndent(),
             ),
         )
+        server.enqueue(MockResponse().setBody("""{"metas":[]}"""))
 
         val anime = Anime(
             id = 202L,
@@ -142,29 +181,8 @@ class BetterPosterProviderTest {
 
         val res = repository.resolvePoster(anime)
         assertNull(res.imdbId)
-        assertNull(res.posterUrl)
-
-        val resolved = ArtworkResolver().resolve(anime)
-        assertNull(resolved.poster)
-        assertTrue(resolved.usePosterFallback)
-    }
-
-    @Test
-    fun `network failure returns null posterUrl gracefully without falling back to other providers`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(503))
-        server.enqueue(MockResponse().setResponseCode(503))
-        server.enqueue(MockResponse().setResponseCode(503))
-
-        val anime = Anime(
-            id = 303L,
-            title = "Cowboy Bebop",
-            releaseYear = 1998,
-            posterImage = "https://cdn.myanimelist.net/images/anime/4/19644l.jpg",
-            sourceProvider = Provider.MYANIMELIST,
-        )
-
-        val res = repository.resolvePoster(anime)
-        assertNull(res.posterUrl)
+        assertNull(res.primaryUrl)
+        assertEquals("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx151807.jpg", res.posterUrl)
     }
 
     private class FakeAnimeDao : AnimeDao {

@@ -150,11 +150,9 @@ class AnimeRepositoryImpl @Inject constructor(
         airingStatus = if (incoming.airingStatus != com.rustyneko.app.domain.model.AiringStatus.UNKNOWN) incoming.airingStatus else existing.airingStatus,
         studios = incoming.studios.ifEmpty { existing.studios },
         averageRating = incoming.averageRating ?: existing.averageRating,
-        coverImage = BetterPosterUrl.sanitized(incoming.coverImage) ?: BetterPosterUrl.sanitized(existing.coverImage),
-        posterImage = BetterPosterUrl.sanitized(incoming.posterImage)
-            ?: BetterPosterUrl.sanitized(existing.posterImage)
-            ?: BetterPosterUrl.forImdb(incoming.imdbId ?: existing.imdbId),
-        bannerImage = null,
+        coverImage = incoming.coverImage ?: existing.coverImage,
+        posterImage = incoming.posterImage ?: existing.posterImage,
+        bannerImage = incoming.bannerImage ?: existing.bannerImage,
         siteUrl = incoming.siteUrl ?: existing.siteUrl,
     )
 }

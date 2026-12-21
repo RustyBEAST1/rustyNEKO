@@ -2,7 +2,8 @@ package com.rustyneko.app.data.repository
 
 import android.net.Uri
 import android.util.Base64
-import com.rustyneko.app.BuildConfig
+import android.util.Log
+import com.rustyneko.app.core.ApiConfig
 import com.rustyneko.app.core.AppError
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.ProviderException
@@ -53,24 +54,25 @@ class AuthRepositoryImpl @Inject internal constructor(
     override suspend fun beginAuth(provider: Provider): AppResult<AuthLaunch> = appCall {
         when (provider) {
             Provider.ANILIST -> {
-                val clientId = BuildConfig.ANILIST_CLIENT_ID.trim()
+                val clientId = ApiConfig.anilistClientId
                 if (clientId.isEmpty()) {
+                    Log.w(TAG, "AniList Client ID missing: set ANILIST_CLIENT_ID in secrets.properties / local.properties / env.")
                     throw ProviderException(
                         AppError.Configuration(
                             provider = Provider.ANILIST,
-                            detail = "AniList Client ID is not configured (ANILIST_CLIENT_ID).",
+                            detail = "AniList sign-in requires a local Client ID configuration.",
                         ),
                     )
                 }
                 val state = randomToken(24)
                 oauthFlowStore.savePending(Provider.ANILIST, state, null, System.currentTimeMillis())
-                val hasSecret = BuildConfig.ANILIST_CLIENT_SECRET.trim().isNotEmpty()
-                val authUrl = Uri.parse("https://anilist.co/api/v2/oauth/authorize")
+                val hasSecret = ApiConfig.anilistClientSecret.isNotEmpty()
+                val authUrl = Uri.parse(ApiConfig.ANILIST_AUTH_URL)
                     .buildUpon()
                     .appendQueryParameter("client_id", clientId)
                     .apply {
                         if (hasSecret) {
-                            appendQueryParameter("redirect_uri", BuildConfig.ANILIST_REDIRECT_URI)
+                            appendQueryParameter("redirect_uri", ApiConfig.anilistRedirectUri)
                             appendQueryParameter("response_type", "code")
                         } else {
                             appendQueryParameter("response_type", "token")
@@ -86,12 +88,13 @@ class AuthRepositoryImpl @Inject internal constructor(
             }
 
             Provider.MYANIMELIST -> {
-                val clientId = BuildConfig.MAL_CLIENT_ID.trim()
+                val clientId = ApiConfig.malClientId
                 if (clientId.isEmpty()) {
+                    Log.w(TAG, "MAL Client ID missing: set MAL_CLIENT_ID / RUSTYNEKO_MAL_CLIENT_ID in secrets.properties / local.properties / env.")
                     throw ProviderException(
                         AppError.Configuration(
                             provider = Provider.MYANIMELIST,
-                            detail = "MyAnimeList Client ID is not configured (RUSTYNEKO_MAL_CLIENT_ID in gradle.properties).",
+                            detail = "MyAnimeList sign-in requires a local Client ID configuration.",
                         ),
                     )
                 }
@@ -99,12 +102,12 @@ class AuthRepositoryImpl @Inject internal constructor(
                 // MAL supports PKCE "plain" code_challenge (43..128 chars)
                 val codeVerifier = randomToken(64)
                 oauthFlowStore.savePending(Provider.MYANIMELIST, state, codeVerifier, System.currentTimeMillis())
-                val authUrl = Uri.parse("https://myanimelist.net/v1/oauth2/authorize")
+                val authUrl = Uri.parse(ApiConfig.MAL_AUTH_URL)
                     .buildUpon()
                     .appendQueryParameter("response_type", "code")
                     .appendQueryParameter("client_id", clientId)
                     .appendQueryParameter("state", state)
-                    .appendQueryParameter("redirect_uri", BuildConfig.MAL_REDIRECT_URI)
+                    .appendQueryParameter("redirect_uri", ApiConfig.malRedirectUri)
                     .appendQueryParameter("code_challenge", codeVerifier)
                     .appendQueryParameter("code_challenge_method", "plain")
                     .build()
@@ -145,17 +148,17 @@ class AuthRepositoryImpl @Inject internal constructor(
         when (provider) {
             Provider.ANILIST -> {
                 val code = parsedUri.getQueryParameter("code")
-                if (!code.isNullOrBlank() && BuildConfig.ANILIST_CLIENT_SECRET.isNotBlank()) {
+                if (!code.isNullOrBlank() && ApiConfig.anilistClientSecret.isNotEmpty()) {
                     oauthFlowStore.clear()
                     val tokenResp = apiCall(Provider.ANILIST) {
                         oauthTokenApi.token(
-                            url = "https://anilist.co/api/v2/oauth/token",
+                            url = ApiConfig.ANILIST_TOKEN_URL,
                             fields = formBody(
                                 mapOf(
                                     "grant_type" to "authorization_code",
-                                    "client_id" to BuildConfig.ANILIST_CLIENT_ID,
-                                    "client_secret" to BuildConfig.ANILIST_CLIENT_SECRET,
-                                    "redirect_uri" to BuildConfig.ANILIST_REDIRECT_URI,
+                                    "client_id" to ApiConfig.anilistClientId,
+                                    "client_secret" to ApiConfig.anilistClientSecret,
+                                    "redirect_uri" to ApiConfig.anilistRedirectUri,
                                     "code" to code,
                                 ),
                             ),
@@ -200,13 +203,13 @@ class AuthRepositoryImpl @Inject internal constructor(
 
                 val tokenResp = apiCall(Provider.MYANIMELIST) {
                     oauthTokenApi.token(
-                        url = "https://myanimelist.net/v1/oauth2/token",
+                        url = ApiConfig.MAL_TOKEN_URL,
                         fields = formBody(
                             mapOf(
-                                "client_id" to BuildConfig.MAL_CLIENT_ID,
+                                "client_id" to ApiConfig.malClientId,
                                 "grant_type" to "authorization_code",
                                 "code" to code,
-                                "redirect_uri" to BuildConfig.MAL_REDIRECT_URI,
+                                "redirect_uri" to ApiConfig.malRedirectUri,
                                 "code_verifier" to verifier,
                             ),
                         ),
@@ -247,12 +250,12 @@ class AuthRepositoryImpl @Inject internal constructor(
             put("grant_type", "password")
             put("username", username.trim())
             put("password", password)
-            BuildConfig.KITSU_CLIENT_ID.trim().takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
-            BuildConfig.KITSU_CLIENT_SECRET.trim().takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
+            ApiConfig.kitsuClientId.takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
+            ApiConfig.kitsuClientSecret.takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
         }
         val tokenResp = apiCall(Provider.KITSU) {
             oauthTokenApi.token(
-                url = "https://kitsu.io/api/oauth/token",
+                url = ApiConfig.KITSU_TOKEN_URL,
                 fields = formBody(fields),
                 headers = emptyMap(),
             )
@@ -317,18 +320,18 @@ class AuthRepositoryImpl @Inject internal constructor(
 
     private suspend fun refreshOAuthToken(provider: Provider, refreshToken: String): String {
         val url = when (provider) {
-            Provider.MYANIMELIST -> "https://myanimelist.net/v1/oauth2/token"
-            Provider.KITSU -> "https://kitsu.io/api/oauth/token"
+            Provider.MYANIMELIST -> ApiConfig.MAL_TOKEN_URL
+            Provider.KITSU -> ApiConfig.KITSU_TOKEN_URL
             Provider.ANILIST -> throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
         }
         val fields = buildMap<String, String?> {
             put("grant_type", "refresh_token")
             put("refresh_token", refreshToken)
             if (provider == Provider.MYANIMELIST) {
-                put("client_id", BuildConfig.MAL_CLIENT_ID)
+                put("client_id", ApiConfig.malClientId)
             } else if (provider == Provider.KITSU) {
-                BuildConfig.KITSU_CLIENT_ID.trim().takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
-                BuildConfig.KITSU_CLIENT_SECRET.trim().takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
+                ApiConfig.kitsuClientId.takeIf { it.isNotEmpty() }?.let { put("client_id", it) }
+                ApiConfig.kitsuClientSecret.takeIf { it.isNotEmpty() }?.let { put("client_secret", it) }
             }
         }
         val tokenResp = apiCall(provider) {
@@ -380,5 +383,9 @@ class AuthRepositoryImpl @Inject internal constructor(
         secureRandom.nextBytes(bytes)
         return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             .take(byteLength.coerceAtLeast(43))
+    }
+
+    companion object {
+        private const val TAG = "AuthRepository"
     }
 }

@@ -77,6 +77,11 @@ class RemoteDataSourcesTest {
         assertEquals(1, page.items.size)
         assertTrue(page.hasNextPage)
         assertEquals("Cowboy Bebop", page.items.first().preferredTitle)
+
+        val recorded = server.takeRequest()
+        val bodyText = recorded.body.readUtf8()
+        assertTrue(bodyText.contains("search: \$search"))
+        assertTrue(bodyText.contains("\"search\":\"Bebop\""))
     }
 
     @Test

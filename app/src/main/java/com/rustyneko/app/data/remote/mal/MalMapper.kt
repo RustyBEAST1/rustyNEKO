@@ -31,6 +31,15 @@ internal object MalMapper {
             ?.mapNotNull { it.stringOrNull()?.takeIf(String::isNotBlank) }
             .orEmpty()
 
+        val mainPic = node.obj("main_picture")
+        val large = mainPic?.str("large")
+        val medium = mainPic?.str("medium")
+
+        val pictures = node.arr("pictures").orEmpty().mapNotNull { el ->
+            val obj = el.objOrNull()
+            obj?.str("large") ?: obj?.str("medium")
+        }
+
         val startSeason = node.obj("start_season")
         val season = AnimeSeason.fromKey(startSeason?.str("season"))
         val year = startSeason?.int("year") ?: node.str("start_date")?.take(4)?.toIntOrNull()
@@ -55,9 +64,9 @@ internal object MalMapper {
             airingStatus = mapAiringStatus(node.str("status")),
             studios = studios,
             averageRating = node.double("mean"),
-            coverImage = null,
-            posterImage = null,
-            bannerImage = null,
+            coverImage = medium ?: large,
+            posterImage = large ?: medium,
+            bannerImage = pictures.firstOrNull() ?: large,
             sourceProvider = Provider.MYANIMELIST,
             siteUrl = "https://myanimelist.net/anime/$id",
         )

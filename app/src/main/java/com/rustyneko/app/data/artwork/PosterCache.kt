@@ -13,6 +13,7 @@ class PosterCache @Inject constructor(
 
     private val byAnimeId = ConcurrentHashMap<Long, Entry>()
     private val byExternalKey = ConcurrentHashMap<String, String>()
+    private val failedBetterPosterUrls = ConcurrentHashMap.newKeySet<String>()
 
     fun getCached(animeId: Long): PosterResolution? =
         if (animeId > 0L) byAnimeId[animeId]?.resolution else null
@@ -20,6 +21,15 @@ class PosterCache @Inject constructor(
     fun putCached(resolution: PosterResolution) {
         if (resolution.animeId > 0L) {
             byAnimeId[resolution.animeId] = Entry(resolution)
+        }
+    }
+
+    fun isUrlMarkedFailed(url: String?): Boolean =
+        url != null && failedBetterPosterUrls.contains(url)
+
+    fun markUrlFailed(url: String?) {
+        if (url != null) {
+            failedBetterPosterUrls.add(url)
         }
     }
 

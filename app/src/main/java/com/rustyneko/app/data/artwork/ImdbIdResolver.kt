@@ -10,21 +10,36 @@ import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeFormat
 import com.rustyneko.app.domain.sync.AnimeMatcher
 import kotlinx.serialization.json.JsonObject
+import retrofit2.Response
+import retrofit2.http.GET
+import retrofit2.http.Path
 import java.net.URLEncoder
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
 
+/**
+ * Secondary Stremio Cinemeta lookup used strictly for resolving verified IMDb IDs
+ * when BetterPosters search/catalog does not return an IMDb ID directly.
+ */
+interface CinemetaApi {
+    @GET("catalog/{type}/top/search={query}.json")
+    suspend fun search(
+        @Path("type") type: String,
+        @Path("query", encoded = true) encodedQuery: String,
+    ): Response<JsonObject>
+}
+
 @Singleton
 class ImdbIdResolver @Inject constructor(
     private val api: BetterPosterApi,
+    private val cinemetaApi: CinemetaApi?,
     private val cache: PosterCache,
 ) {
     @Volatile
     private var catalogMetas: List<JsonObject>? = null
 
     suspend fun resolveImdbId(anime: Anime, forceRefresh: Boolean = false): String? {
-        // 1. Check already-attached IMDb ID on domain model or Room
         anime.imdbId?.takeIf(BetterPosterUrl::isValidImdbId)?.let { return it }
         if (!forceRefresh && anime.id > 0L) {
             cache.getPersistedImdbId(anime.id)?.let { return it }
@@ -36,30 +51,30 @@ class ImdbIdResolver @Inject constructor(
 
         val stremioType = if (anime.format == AnimeFormat.MOVIE) "movie" else "series"
 
-        // 2. Check BetterPosters curated anime catalogs first for series
+        // 1. Check BetterPosters curated anime catalogs first for series
         if (stremioType == "series") {
             val catalog = getOrFetchAnimeCatalog()
             val catalogMatch = bestMatch(anime, catalog)
             if (catalogMatch != null) {
                 val imdb = extractImdbFromMetaOrFetch(stremioType, catalogMatch.first)
                 if (imdb != null) {
-                    persistMapping(anime, imdb, catalogMatch.second, "catalog")
+                    persistMapping(anime, imdb, catalogMatch.second, "betterposters-catalog")
                     return imdb
                 }
             }
         }
 
-        // 3. Query BetterPosters bp-search across preferred titles
         val queries = (listOfNotNull(anime.englishTitle, anime.title) + anime.alternativeTitles)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(3)
 
+        // 2. Query BetterPosters bp-search + meta enrichment
         for (query in queries) {
             val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
             val response = runCatching { api.search(stremioType, encoded) }.getOrElse { err ->
-                Log.w(TAG, "IMDb search lookup failed for '${anime.title}': ${err.message}")
+                Log.w(TAG, "BetterPosters search failed for '${anime.title}': ${err.message}")
                 null
             } ?: continue
             if (!response.isSuccessful) continue
@@ -68,8 +83,26 @@ class ImdbIdResolver @Inject constructor(
             val match = bestMatch(anime, metas) ?: continue
             val imdb = extractImdbFromMetaOrFetch(stremioType, match.first)
             if (imdb != null) {
-                persistMapping(anime, imdb, match.second, "bp-search")
+                persistMapping(anime, imdb, match.second, "betterposters-search")
                 return imdb
+            }
+        }
+
+        // 3. Fallback IMDb lookup via Cinemeta (verified by title, year, and Animation genre)
+        val cinemeta = cinemetaApi
+        if (cinemeta != null) {
+            for (query in queries.take(2)) {
+                val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+                val response = runCatching { cinemeta.search(stremioType, encoded) }.getOrNull() ?: continue
+                if (!response.isSuccessful) continue
+
+                val metas = response.body()?.arr("metas").orEmpty().mapNotNull { it.objOrNull() }
+                val match = bestMatch(anime, metas) ?: continue
+                val imdb = extractImdbDirectly(match.first)
+                if (imdb != null) {
+                    persistMapping(anime, imdb, match.second, "cinemeta")
+                    return imdb
+                }
             }
         }
 
@@ -86,18 +119,13 @@ class ImdbIdResolver @Inject constructor(
     }
 
     internal fun extractImdbDirectly(meta: JsonObject): String? {
-        // Direct id ("tt1234567")
         BetterPosterUrl.extractImdbId(meta.str("id"))?.let { return it }
-
-        // Links array entry with category == "imdb"
         meta.arr("links").orEmpty().forEach { el ->
             val link = el.objOrNull() ?: return@forEach
             if (link.str("category").equals("imdb", ignoreCase = true)) {
                 BetterPosterUrl.extractImdbId(link.str("url"))?.let { return it }
             }
         }
-
-        // Poster URL or video episode IDs often embed tt...
         BetterPosterUrl.extractImdbId(meta.str("poster"))?.let { return it }
         meta.arr("videos").orEmpty().firstOrNull()?.objOrNull()?.str("id")?.let { videoId ->
             BetterPosterUrl.extractImdbId(videoId)?.let { return it }

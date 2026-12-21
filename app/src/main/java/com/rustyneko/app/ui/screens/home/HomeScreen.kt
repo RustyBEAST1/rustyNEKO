@@ -1,5 +1,6 @@
 package com.rustyneko.app.ui.screens.home
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,13 +21,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -41,9 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rustyneko.app.domain.model.Anime
@@ -62,11 +68,15 @@ import com.rustyneko.app.ui.components.HomeScreenSkeleton
 import com.rustyneko.app.ui.components.RatingBadge
 import com.rustyneko.app.ui.components.RustyNekoWordmark
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
+import com.rustyneko.app.ui.theme.AppMotion
 import com.rustyneko.app.ui.theme.LocalAppearanceSettings
 import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.animateAnimeAtmosphere
 import com.rustyneko.app.ui.theme.liquidGlass
+import com.rustyneko.app.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
 import java.time.LocalTime
+import kotlin.math.absoluteValue
 
 @Composable
 fun HomeScreen(
@@ -192,13 +202,13 @@ fun HomeScreen(
             appearance.homeSections.filter { it.visible }.forEach { section ->
                 when (section.type) {
                     HomeSectionType.FEATURED -> {
-                        if (state.featured != null) {
+                        if (state.featuredItems.isNotEmpty()) {
                             item(key = "sec_featured", contentType = "hero") {
-                                FeaturedHeroCard(
-                                    anime = state.featured!!,
+                                FeaturedAnimeCarousel(
+                                    items = state.featuredItems,
                                     atmosphere = atmosphere,
-                                    onOpen = { onOpenAnime(state.featured!!.id) },
-                                    onAdd = { viewModel.quickAddToPlanning(state.featured!!) },
+                                    onOpen = onOpenAnime,
+                                    onAdd = viewModel::quickAddToPlanning,
                                 )
                             }
                         }
@@ -308,89 +318,166 @@ fun HomeScreen(
 }
 
 @Composable
-private fun FeaturedHeroCard(
-    anime: Anime,
+private fun FeaturedAnimeCarousel(
+    items: List<Anime>,
     atmosphere: AnimeAtmosphere,
-    onOpen: () -> Unit,
-    onAdd: () -> Unit,
+    onOpen: (Long) -> Unit,
+    onAdd: (Anime) -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .height(268.dp)
-            .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, tint = atmosphere.accent)
-            .clickable(onClick = onOpen),
-    ) {
-        BetterPosterImage(
-            anime = anime,
-            sizePx = 900 to 1350,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.12f),
-                            Color.Black.copy(alpha = 0.45f),
-                            Color.Black.copy(alpha = 0.88f),
-                        ),
-                    ),
-                ),
-        )
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    val reducedMotion = rememberReducedMotion()
 
-        anime.averageRating?.let { rating ->
-            RatingBadge(
-                rating = rating,
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, items.size, reducedMotion) {
+        if (items.size <= 1 || reducedMotion || pagerState.isScrollInProgress) return@LaunchedEffect
+        delay(4500L)
+        if (!pagerState.isScrollInProgress) {
+            val next = (pagerState.currentPage + 1) % items.size
+            pagerState.animateScrollToPage(next)
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            pageSpacing = 14.dp,
+            key = { index -> items[index].let { "${it.id}:${it.title}" } },
+        ) { page ->
+            val anime = items[page]
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+            val scale = if (reducedMotion) 1f else lerp(0.94f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
+            val alpha = if (reducedMotion) 1f else lerp(0.75f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
+
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-            )
+                    .fillMaxWidth()
+                    .height(276.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        this.alpha = alpha
+                    }
+                    .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, tint = atmosphere.accent)
+                    .clickable { onOpen(anime.id) },
+            ) {
+                BetterPosterImage(
+                    anime = anime,
+                    sizePx = 900 to 1350,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.10f),
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.Black.copy(alpha = 0.90f),
+                                ),
+                            ),
+                        ),
+                )
+
+                anime.averageRating?.let { rating ->
+                    RatingBadge(
+                        rating = rating,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    BetterPosterImage(
+                        anime = anime,
+                        sizePx = 360 to 540,
+                        modifier = Modifier
+                            .width(78.dp)
+                            .aspectRatio(0.68f)
+                            .liquidGlass(shape = RoundedCornerShape(14.dp), elevated = true),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = anime.genres.take(3).joinToString(" • ").ifEmpty { anime.format.label },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = atmosphere.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = anime.preferredTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = { onOpen(anime.id) },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = atmosphere.accent,
+                                    contentColor = atmosphere.onAccent,
+                                ),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Details", style = MaterialTheme.typography.labelLarge)
+                            }
+                            IconButton(
+                                onClick = { onAdd(anime) },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .liquidGlass(shape = CircleShape, elevated = true),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Add to Planning", tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = anime.genres.take(3).joinToString(" • ").ifEmpty { anime.format.label },
-                style = MaterialTheme.typography.labelMedium,
-                color = atmosphere.accent,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = anime.preferredTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (items.size > 1) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Button(
-                    onClick = onOpen,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = atmosphere.accent,
-                        contentColor = atmosphere.onAccent,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("View Details")
-                }
-                IconButton(
-                    onClick = onAdd,
-                    modifier = Modifier.liquidGlass(shape = CircleShape, elevated = true),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add to Planning", tint = Color.White)
+                items.indices.forEach { idx ->
+                    val active = pagerState.currentPage == idx
+                    val width by animateDpAsState(
+                        targetValue = if (active) 22.dp else 7.dp,
+                        animationSpec = AppMotion.standardTween(240),
+                        label = "carouselDot",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(7.dp)
+                            .width(width)
+                            .clip(CircleShape)
+                            .background(
+                                if (active) atmosphere.accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                            ),
+                    )
                 }
             }
         }

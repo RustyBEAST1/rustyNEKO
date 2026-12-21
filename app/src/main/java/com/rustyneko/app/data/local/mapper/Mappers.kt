@@ -49,9 +49,9 @@ fun AnimeEntity.toDomain(): Anime = Anime(
     airingStatus = airingStatus,
     studios = studios,
     averageRating = averageRating,
-    coverImage = BetterPosterUrl.sanitized(coverImage),
-    posterImage = BetterPosterUrl.sanitized(posterImage) ?: BetterPosterUrl.forImdb(imdbId),
-    bannerImage = BetterPosterUrl.sanitized(bannerImage),
+    coverImage = coverImage,
+    posterImage = posterImage ?: coverImage,
+    bannerImage = bannerImage,
     sourceProvider = sourceProvider,
     siteUrl = siteUrl,
     updatedAt = updatedAt,
@@ -77,9 +77,9 @@ fun Anime.toEntity(): AnimeEntity = AnimeEntity(
     airingStatus = airingStatus,
     studios = studios,
     averageRating = averageRating,
-    coverImage = BetterPosterUrl.sanitized(coverImage),
-    posterImage = BetterPosterUrl.sanitized(posterImage) ?: BetterPosterUrl.forImdb(imdbId),
-    bannerImage = BetterPosterUrl.sanitized(bannerImage),
+    coverImage = coverImage,
+    posterImage = posterImage,
+    bannerImage = bannerImage,
     sourceProvider = sourceProvider,
     siteUrl = siteUrl,
     updatedAt = updatedAt,
@@ -124,8 +124,10 @@ fun LibraryEntryWithAnime.toDomain(): LibraryItem {
     return LibraryItem(
         entry = entry.toDomain(),
         anime = domainAnime,
-        primaryArtwork = BetterPosterUrl.sanitized(domainAnime.posterImage),
-        bannerArtwork = null,
+        primaryArtwork = BetterPosterUrl.forImdb(domainAnime.imdbId)
+            ?: domainAnime.posterImage
+            ?: domainAnime.coverImage,
+        bannerArtwork = domainAnime.bannerImage,
     )
 }
 

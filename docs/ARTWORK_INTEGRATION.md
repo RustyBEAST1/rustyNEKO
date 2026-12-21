@@ -1,18 +1,16 @@
-# Exclusive BetterPoster Artwork Policy
+# Artwork & BetterPoster Integration
 
-**BetterPosters** is the exclusive source of all anime posters, covers, and thumbnails across `rustyNEKO`.
+**BetterPosters** is the primary poster provider throughout `rustyNEKO`, with automatic verified fallback to AniList, MyAnimeList, and Kitsu artwork when BetterPosters lacks a match or returns an error.
 
-## Exclusive Endpoint
+## Primary Poster Endpoint
 `https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg`
 
-- AniList, MyAnimeList, Kitsu, and TMDB image URLs are **never** displayed anywhere in the application.
-- `AniListMapper`, `MalMapper`, and `KitsuMapper` strip all provider image URLs (`null`), and `BetterPosterUrl.sanitized(...)` enforces the exclusive URL pattern even for legacy database rows.
-- When an IMDb ID cannot be resolved or BetterPoster fails, the app displays the local fallback placeholder (`artwork_fallback.xml`) without falling back to any other poster provider.
+## IMDb ID Resolution (`ImdbIdResolver`)
+1. Checks stored Room `anime.imdb_id` (`MIGRATION_2_3`) and in-memory `PosterCache`.
+2. Checks BetterPosters anime catalogs (`tmdb-today-anime`, `tmdb-coming-anime`) and `bp-search` + `/meta/{type}/{id}.json` (`links` `category == "imdb"`).
+3. Falls back to Stremio Cinemeta (`v3-cinemeta.strem.io`) IMDb search validated by title, alternative titles, release year (±1), format, and Animation genre (`MIN_CONFIDENCE = 0.72`).
 
-## Centralized Architecture (`data/artwork/`)
-- `PosterModels.kt` — `BetterPosterUrl` validator/builder and `PosterResolution`.
-- `PosterCache.kt` — In-memory cache + Room `anime.imdb_id` persistence (`MIGRATION_2_3`).
-- `ImdbIdResolver.kt` — Resolves verified `tt...` IMDb IDs using stored Room metadata, BetterPosters anime catalogs (`tmdb-today-anime`, `tmdb-coming-anime`), `bp-search`, and `/meta/{type}/{id}.json` (`links` `category == "imdb"`), validated by normalized title, alternative titles, release year, and format.
-- `BetterPosterProvider.kt` — Builds exclusive `poster-qa` URLs from resolved IMDb IDs.
-- `PosterResolver.kt` & `BetterPosterRepository.kt` — Single source of truth with per-anime in-flight request deduplication.
-- `BetterPosterImage` (`GlassComponents.kt`) — Shared Compose component used by Home, Discover, Search, Library, Profile Favourites, and Anime Details.
+## Resolution & Fallback Flow (`BetterPosterImage`)
+1. **Primary**: BetterPoster `poster-qa` URL for the resolved IMDb ID.
+2. **Automatic Fallback**: If no confident IMDb ID exists or Coil reports an HTTP error (`onError`), `PosterCache` marks the failed URL and `BetterPosterImage` automatically switches to the verified AniList/MAL/Kitsu artwork.
+3. **Placeholder**: `artwork_fallback.xml` when no verified artwork exists.

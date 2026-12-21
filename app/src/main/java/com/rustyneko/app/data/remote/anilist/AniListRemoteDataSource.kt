@@ -199,6 +199,7 @@ class AniListRemoteDataSource @Inject constructor(
         val MEDIA_FIELDS = """
             fragment MediaFields on Media {
               id
+              idMal
               title { romaji english native }
               synonyms
               description(asHtml: false)
@@ -229,7 +230,8 @@ class AniListRemoteDataSource @Inject constructor(
         val SEARCH_QUERY = """
             query (@page: Int, @perPage: Int, @search: String) {
               Page(page: @page, perPage: @perPage) {
-                ...PageFields
+                pageInfo { currentPage hasNextPage total }
+                media(search: @search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC], isAdult: false) { ...MediaFields }
               }
             }
         """.trimIndent()
@@ -325,7 +327,7 @@ class AniListRemoteDataSource @Inject constructor(
             }
         """.trimIndent()
 
-        val SEARCH_DOCUMENT = gql(SEARCH_QUERY) + "\n" + MEDIA_FIELDS + "\n" + PAGE_FIELDS
+        val SEARCH_DOCUMENT = gql(SEARCH_QUERY) + "\n" + MEDIA_FIELDS
         val TRENDING_DOCUMENT = gql(TRENDING_QUERY) + "\n" + MEDIA_FIELDS
         val POPULAR_DOCUMENT = gql(POPULAR_QUERY) + "\n" + MEDIA_FIELDS
         val SEASONAL_DOCUMENT = gql(SEASONAL_QUERY) + "\n" + MEDIA_FIELDS

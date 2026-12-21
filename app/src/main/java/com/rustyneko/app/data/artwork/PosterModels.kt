@@ -21,19 +21,21 @@ object BetterPosterUrl {
         return "${ENDPOINT_PREFIX}${clean}.jpg"
     }
 
-    fun isExclusiveBetterPosterUrl(url: String?): Boolean =
+    fun isBetterPosterUrl(url: String?): Boolean =
         !url.isNullOrBlank() && EXCLUSIVE_URL_REGEX.matches(url.trim())
 
     fun sanitized(url: String?): String? =
-        url?.trim()?.takeIf(::isExclusiveBetterPosterUrl)
+        url?.trim()?.takeIf(::isBetterPosterUrl)
 }
 
 @Immutable
 data class PosterResolution(
     val animeId: Long,
     val imdbId: String? = null,
-    val posterUrl: String? = null,
+    val primaryUrl: String? = null,
+    val fallbackUrl: String? = null,
     val resolvedAt: Long = 0L,
 ) {
+    val posterUrl: String? get() = primaryUrl ?: fallbackUrl
     val hasPoster: Boolean get() = posterUrl != null
 }

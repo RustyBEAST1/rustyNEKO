@@ -11,9 +11,11 @@ plugins {
 }
 
 val localProps = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.inputStream().use(::load)
+    listOf("local.properties", "secrets.properties").forEach { filename ->
+        val file = rootProject.file(filename)
+        if (file.exists()) {
+            file.inputStream().use(::load)
+        }
     }
 }
 
@@ -26,6 +28,8 @@ fun secret(vararg names: String, default: String = ""): String {
             .orNull
             ?.takeIf { it.isNotBlank() }
         if (fromGradleOrEnv != null) return fromGradleOrEnv.replace("\\", "\\\\").replace("\"", "\\\"")
+        val fromSysEnv = System.getenv(name)?.takeIf { it.isNotBlank() }
+        if (fromSysEnv != null) return fromSysEnv.replace("\\", "\\\\").replace("\"", "\\\"")
     }
     return default.replace("\\", "\\\\").replace("\"", "\\\"")
 }
@@ -40,8 +44,8 @@ android {
         applicationId = "com.rustyneko.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", quoted("ANILIST_CLIENT_ID", "RUSTYNEKO_ANILIST_CLIENT_ID"))

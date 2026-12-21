@@ -22,7 +22,10 @@ class BetterPosterRepository @Inject constructor(
 
     suspend fun resolvePoster(anime: Anime, forceRefresh: Boolean = false): PosterResolution {
         if (!forceRefresh && anime.id > 0L) {
-            posterCache.getCached(anime.id)?.let { return it }
+            posterCache.getCached(anime.id)?.let { cached ->
+                val activePrimary = cached.primaryUrl?.takeUnless { posterCache.isUrlMarkedFailed(it) }
+                return cached.copy(primaryUrl = activePrimary)
+            }
             inFlight[anime.id]?.let { pending ->
                 return runCatching { pending.await() }.getOrDefault(PosterResolution(anime.id))
             }
@@ -61,5 +64,9 @@ class BetterPosterRepository @Inject constructor(
 
     fun invalidate(animeId: Long) {
         posterCache.invalidate(animeId)
+    }
+
+    fun markBetterPosterFailed(url: String?) {
+        posterResolver.markBetterPosterFailed(url)
     }
 }

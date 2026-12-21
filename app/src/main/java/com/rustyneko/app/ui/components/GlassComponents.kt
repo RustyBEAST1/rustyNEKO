@@ -40,8 +40,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +63,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.rustyneko.app.R
 import com.rustyneko.app.data.artwork.BetterPosterUrl
+import com.rustyneko.app.data.artwork.PosterResolution
+import com.rustyneko.app.domain.artwork.ArtworkPolicy
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AppearanceSettings
 import com.rustyneko.app.domain.model.BackgroundStyle
@@ -264,8 +268,10 @@ fun ExpressiveProgressBar(
 }
 
 /**
- * Exclusive BetterPoster image component. Resolves `https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg`
- * via the centralized [BetterPosterRepository] and renders the local placeholder when unavailable.
+ * Centralized poster component:
+ * 1. Always attempts BetterPoster (`https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg`) first.
+ * 2. If BetterPoster has no IMDb match or fails HTTP loading, silently falls back to the verified
+ *    AniList/MAL/Kitsu high-quality image, or the local placeholder when unavailable.
  */
 @Composable
 fun BetterPosterImage(
@@ -276,34 +282,52 @@ fun BetterPosterImage(
     onResolvedUrl: ((String?) -> Unit)? = null,
 ) {
     val posterRepo = LocalPosterRepository.current
-    val initialUrl = remember(anime.id, anime.imdbId, anime.posterImage) {
+    val initialPrimary = remember(anime.id, anime.imdbId, anime.posterImage) {
         BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage)
     }
-    val resolvedState by produceState<Pair<Boolean, String?>>(
-        initialValue = (initialUrl != null) to initialUrl,
+    val initialFallback = remember(anime.id, anime.posterImage, anime.coverImage, anime.bannerImage) {
+        listOfNotNull(anime.posterImage, anime.coverImage, anime.bannerImage)
+            .firstOrNull { ArtworkPolicy.isValidImageUrl(it) }
+    }
+
+    val resolvedState by produceState(
+        initialValue = (initialPrimary != null) to PosterResolution(
+            animeId = anime.id,
+            imdbId = anime.imdbId,
+            primaryUrl = initialPrimary,
+            fallbackUrl = initialFallback,
+        ),
         key1 = anime.id,
         key2 = anime.imdbId,
         key3 = anime.title,
     ) {
-        if (initialUrl != null) {
-            value = true to initialUrl
-            onResolvedUrl?.invoke(initialUrl)
+        if (initialPrimary != null) {
+            value = true to value.second
+            onResolvedUrl?.invoke(initialPrimary)
             return@produceState
         }
-        val url = posterRepo?.let { BetterPosterUrl.sanitized(it.resolvePoster(anime).posterUrl) }
-        value = true to url
-        onResolvedUrl?.invoke(url)
+        val resolution = posterRepo?.resolvePoster(anime)
+            ?: PosterResolution(animeId = anime.id, fallbackUrl = initialFallback)
+        value = true to resolution
+        onResolvedUrl?.invoke(resolution.primaryUrl ?: resolution.fallbackUrl ?: initialFallback)
     }
 
-    val (finished, posterUrl) = resolvedState
-    if (!finished) {
+    val (finished, resolution) = resolvedState
+    var primaryFailed by remember(resolution.primaryUrl) { mutableStateOf(false) }
+
+    if (!finished && resolution.fallbackUrl == null) {
         SkeletonBone(modifier = modifier)
         return
     }
 
+    val activeUrl = when {
+        !primaryFailed && resolution.primaryUrl != null -> resolution.primaryUrl
+        else -> resolution.fallbackUrl ?: initialFallback
+    }
+
     AsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
-            .data(posterUrl)
+            .data(activeUrl)
             .crossfade(true)
             .size(sizePx.first, sizePx.second)
             .build(),
@@ -311,6 +335,13 @@ fun BetterPosterImage(
         placeholder = painterResource(R.drawable.artwork_fallback),
         error = painterResource(R.drawable.artwork_fallback),
         fallback = painterResource(R.drawable.artwork_fallback),
+        onError = {
+            if (!primaryFailed && activeUrl == resolution.primaryUrl) {
+                posterRepo?.markBetterPosterFailed(resolution.primaryUrl)
+                primaryFailed = true
+                onResolvedUrl?.invoke(resolution.fallbackUrl ?: initialFallback)
+            }
+        },
         contentScale = contentScale,
         modifier = modifier,
     )

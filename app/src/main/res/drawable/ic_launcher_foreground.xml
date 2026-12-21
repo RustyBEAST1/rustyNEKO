@@ -1,0 +1,73 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Cute Cat Ears + Head Silhouette (inset safely in 72dp center zone) -->
+    <path
+        android:fillColor="#FFF6F1EE"
+        android:pathData="M31,49 L27,28 Q26.5,24.5 30,26 L44,35 Q54,32.5 64,35 L78,26 Q81.5,24.5 81,28 L77,49 Q81,60 77,70 Q70,81 54,81 Q38,81 31,70 Q27,60 31,49 Z" />
+
+    <!-- Left Inner Ear -->
+    <path
+        android:fillColor="#FFFF8FA3"
+        android:pathData="M32.5,43 L30.5,31 L40.5,37.5 Z" />
+
+    <!-- Right Inner Ear -->
+    <path
+        android:fillColor="#FFFF8FA3"
+        android:pathData="M75.5,43 L77.5,31 L67.5,37.5 Z" />
+
+    <!-- Forehead Kitty Stripes -->
+    <path
+        android:pathData="M54,34 L54,41 M48,36 L49.5,41 M60,36 L58.5,41"
+        android:strokeColor="#FFD6C7C2"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+
+    <!-- Soft Cheek Blush -->
+    <path
+        android:fillColor="#66FF758F"
+        android:pathData="M38.5,61 m-4,0 a4,2.6 0 1,0 8,0 a4,2.6 0 1,0 -8,0" />
+    <path
+        android:fillColor="#66FF758F"
+        android:pathData="M69.5,61 m-4,0 a4,2.6 0 1,0 8,0 a4,2.6 0 1,0 -8,0" />
+
+    <!-- Left Expressive Eye + Catchlight -->
+    <path
+        android:fillColor="#FF1B1D29"
+        android:pathData="M42.5,54.5 m-4.5,0 a4.5,4.8 0 1,0 9,0 a4.5,4.8 0 1,0 -9,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,52.8 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+
+    <!-- Right Expressive Eye + Catchlight -->
+    <path
+        android:fillColor="#FF1B1D29"
+        android:pathData="M65.5,54.5 m-4.5,0 a4.5,4.8 0 1,0 9,0 a4.5,4.8 0 1,0 -9,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64,52.8 m-1.6,0 a1.6,1.6 0 1,0 3.2,0 a1.6,1.6 0 1,0 -3.2,0" />
+
+    <!-- Cute Nose & :3 Mouth -->
+    <path
+        android:fillColor="#FFFF5A79"
+        android:pathData="M51.5,59.5 L56.5,59.5 L54,62.3 Z" />
+    <path
+        android:pathData="M49,64.5 Q51.5,67 54,63.5 Q56.5,67 59,64.5"
+        android:strokeColor="#FF2B2D3C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+
+    <!-- Crimson Collar & Gold Bell -->
+    <path
+        android:pathData="M39,77 Q54,83 69,77"
+        android:strokeColor="#FFFF4D6D"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+    <path
+        android:fillColor="#FFFFC94D"
+        android:pathData="M54,81 m-3.6,0 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0" />
+</vector>

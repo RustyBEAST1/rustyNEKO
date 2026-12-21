@@ -50,14 +50,28 @@ object ArtworkPolicy {
     const val POSTER_TARGET_RATIO = 2.0 / 3.0
     const val BANNER_TARGET_RATIO = 16.0 / 9.0
 
-    private val trustedHostSuffixes = listOf("btttr.cc")
+    private val trustedHostSuffixes = listOf(
+        "btttr.cc",
+        "anilist.co",
+        "myanimelist.net",
+        "kitsu.io",
+        "kitsu.app",
+        "image.tmdb.org",
+    )
 
     /**
-     * Enforces the exclusive BetterPoster URL policy. Only
-     * `https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg` URLs are accepted.
+     * Validates an image URL without performing network I/O. Only HTTPS URLs on trusted
+     * artwork CDNs (BetterPosters primary + verified catalog providers) are accepted.
      */
-    fun isValidImageUrl(url: String?): Boolean =
-        BetterPosterUrl.isExclusiveBetterPosterUrl(url)
+    fun isValidImageUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+        if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+        val host = parsed.host?.lowercase() ?: return false
+        if (parsed.userInfo != null || parsed.port !in listOf(-1, 443)) return false
+        if (host == "localhost" || host.endsWith(".local")) return false
+        return trustedHostSuffixes.any { suffix -> host == suffix || host.endsWith(".$suffix") }
+    }
 
     fun normalizeUrl(url: String): String = url.trim().substringBefore('#')
 }
@@ -65,10 +79,30 @@ object ArtworkPolicy {
 /** Pure artwork selection logic shared by the repository and unit tests. */
 class ArtworkResolver {
     fun candidates(anime: Anime): List<ArtworkCandidate> = buildList {
-        val poster = (BetterPosterUrl.forImdb(anime.imdbId) ?: anime.posterImage)
-            ?.takeIf(ArtworkPolicy::isValidImageUrl)
-        if (poster != null) {
-            add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, 1000, 1500, "betterposter-qa"))
+        BetterPosterUrl.forImdb(anime.imdbId)?.let { bpUrl ->
+            add(ArtworkCandidate(bpUrl, ArtworkKind.POSTER, anime.sourceProvider, 1000, 1500, "betterposter-qa"))
+        }
+        val cover = anime.coverImage?.takeIf(ArtworkPolicy::isValidImageUrl)
+        val poster = anime.posterImage?.takeIf(ArtworkPolicy::isValidImageUrl)
+        val banner = anime.bannerImage?.takeIf(ArtworkPolicy::isValidImageUrl)
+
+        if (cover != null) {
+            inferPortraitDimensions(cover, anime.sourceProvider)?.let { (w, h) ->
+                add(ArtworkCandidate(cover, ArtworkKind.POSTER, anime.sourceProvider, w, h, "cover"))
+            } ?: add(ArtworkCandidate(cover, ArtworkKind.POSTER, anime.sourceProvider, null, null, "cover"))
+        }
+        if (poster != null && poster != cover) {
+            inferPortraitDimensions(poster, anime.sourceProvider)?.let { (w, h) ->
+                add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, w, h, "poster"))
+            } ?: add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, null, null, "poster"))
+        }
+        if (banner != null) {
+            val dims = when (anime.sourceProvider) {
+                Provider.KITSU -> 3360 to 800
+                Provider.ANILIST -> 1900 to 400
+                Provider.MYANIMELIST -> null
+            }
+            add(ArtworkCandidate(banner, ArtworkKind.BANNER, anime.sourceProvider, dims?.first, dims?.second, "banner"))
         }
     }
 
@@ -146,7 +180,7 @@ class ArtworkResolver {
         val priorityIndex = priority.indexOf(candidate.source).let { if (it < 0) priority.size else it }
         val priorityScore = if (priority.isEmpty()) 0.5 else 1.0 - (priorityIndex.toDouble() / priority.size)
         val isBetterPoster = candidate.label?.startsWith("betterposter") == true
-        val sourceBoost = if (isBetterPoster) 0.12 else 0.0
+        val sourceBoost = if (isBetterPoster) 0.35 else 0.0
         val score = resolutionScore * 0.65 + ratioScore * 0.25 + priorityScore * 0.10 + sourceBoost
         return ArtworkSelection(
             url = ArtworkPolicy.normalizeUrl(candidate.url),

@@ -2,8 +2,9 @@ package com.rustyneko.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.rustyneko.app.core.ApiConfig
 import com.rustyneko.app.data.artwork.BetterPosterApi
-import com.rustyneko.app.data.artwork.BetterPosterProvider
+import com.rustyneko.app.data.artwork.CinemetaApi
 import com.rustyneko.app.data.local.DatabaseMigrations
 import com.rustyneko.app.data.local.RustyNekoDatabase
 import com.rustyneko.app.data.local.dao.AnimeDao
@@ -113,7 +114,7 @@ object NetworkModule {
     @Singleton
     internal fun provideAniListApi(client: OkHttpClient): AniListApi =
         Retrofit.Builder()
-            .baseUrl("https://graphql.anilist.co/")
+            .baseUrl(ApiConfig.ANILIST_GRAPHQL_BASE_URL)
             .client(client)
             .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
             .build()
@@ -123,7 +124,7 @@ object NetworkModule {
     @Singleton
     internal fun provideMalApi(client: OkHttpClient): MalApi =
         Retrofit.Builder()
-            .baseUrl("https://api.myanimelist.net/")
+            .baseUrl(ApiConfig.MAL_API_BASE_URL)
             .client(client)
             .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
             .build()
@@ -133,7 +134,7 @@ object NetworkModule {
     @Singleton
     internal fun provideKitsuApi(client: OkHttpClient): KitsuApi =
         Retrofit.Builder()
-            .baseUrl("https://kitsu.io/")
+            .baseUrl(ApiConfig.KITSU_BASE_URL)
             .client(client)
             .addConverterFactory(NetworkJson.asConverterFactory("application/vnd.api+json".toMediaType()))
             .build()
@@ -153,11 +154,21 @@ object NetworkModule {
     @Singleton
     fun provideBetterPosterApi(client: OkHttpClient): BetterPosterApi =
         Retrofit.Builder()
-            .baseUrl(BetterPosterProvider.BASE_URL)
+            .baseUrl(ApiConfig.BETTERPOSTER_BASE_URL)
             .client(client)
             .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(BetterPosterApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideCinemetaApi(client: OkHttpClient): CinemetaApi =
+        Retrofit.Builder()
+            .baseUrl(ApiConfig.CINEMETA_BASE_URL)
+            .client(client)
+            .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(CinemetaApi::class.java)
 
     @Provides
     @Singleton
