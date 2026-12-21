@@ -6,18 +6,19 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.userMessage
+import com.rustyneko.app.data.artwork.BetterPosterRepository
 import com.rustyneko.app.data.repository.PreferencesRepositoryImpl
 import com.rustyneko.app.domain.model.SyncTrigger
-import com.rustyneko.app.domain.model.UserPreferences
 import com.rustyneko.app.domain.repository.AuthRepository
 import com.rustyneko.app.domain.usecase.SyncProviderUseCase
 import com.rustyneko.app.ui.navigation.RustyNekoAppShell
-import com.rustyneko.app.ui.theme.AccentPreset
+import com.rustyneko.app.ui.theme.LocalPosterRepository
 import com.rustyneko.app.ui.theme.RustyNekoTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var preferencesRepository: PreferencesRepositoryImpl
     @Inject lateinit var authRepository: AuthRepository
     @Inject lateinit var syncProvider: SyncProviderUseCase
+    @Inject lateinit var betterPosterRepository: BetterPosterRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,16 +38,13 @@ class MainActivity : ComponentActivity() {
         handleOAuthIntent(intent)
 
         setContent {
-            val prefs by preferencesRepository.preferences
-                .collectAsStateWithLifecycle(initialValue = UserPreferences())
-            val accent by preferencesRepository.observeAccentPreset()
-                .collectAsStateWithLifecycle(initialValue = AccentPreset.CRIMSON)
+            val appearance by preferencesRepository.observeAppearance()
+                .collectAsStateWithLifecycle()
 
-            RustyNekoTheme(
-                themeMode = prefs.themeMode,
-                accentPreset = accent,
-            ) {
-                RustyNekoAppShell()
+            CompositionLocalProvider(LocalPosterRepository provides betterPosterRepository) {
+                RustyNekoTheme(appearance = appearance) {
+                    RustyNekoAppShell()
+                }
             }
         }
     }

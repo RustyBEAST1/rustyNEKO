@@ -53,25 +53,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.rustyneko.app.R
 import com.rustyneko.app.domain.model.TrackingStatus
+import com.rustyneko.app.ui.components.AnimeDetailSkeleton
 import com.rustyneko.app.ui.components.AtmosphereBackdrop
+import com.rustyneko.app.ui.components.BetterPosterImage
 import com.rustyneko.app.ui.components.ExpressiveProgressBar
 import com.rustyneko.app.ui.components.GlassPillChip
 import com.rustyneko.app.ui.components.GlassSurface
 import com.rustyneko.app.ui.components.RatingBadge
 import com.rustyneko.app.ui.components.StatusPill
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
 import com.rustyneko.app.ui.theme.animateAnimeAtmosphere
 import com.rustyneko.app.ui.theme.liquidGlass
 import java.util.Locale
@@ -84,8 +81,12 @@ fun AnimeDetailsScreen(
     viewModel: AnimeDetailsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val targetAtmosphere = state.atmosphere
-        ?: AnimeAtmosphere.default(MaterialTheme.colorScheme.primary)
+    val appearance = LocalAppearanceSettings.current
+    val targetAtmosphere = if (appearance.dynamicDetailAtmosphere) {
+        state.atmosphere ?: AnimeAtmosphere.default(MaterialTheme.colorScheme.primary)
+    } else {
+        AnimeAtmosphere.default(MaterialTheme.colorScheme.primary)
+    }
     val atmosphere = animateAnimeAtmosphere(targetAtmosphere)
 
     var synopsisExpanded by remember { mutableStateOf(false) }
@@ -94,38 +95,28 @@ fun AnimeDetailsScreen(
         AtmosphereBackdrop(atmosphere = atmosphere)
 
         if (state.isLoading || state.anime == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = atmosphere.accent)
-            }
+            AnimeDetailSkeleton()
             return
         }
 
         val anime = state.anime!!
         val entry = state.libraryEntry
-        val bannerUrl = state.resolvedArtwork?.banner?.url ?: anime.bannerImage ?: anime.posterImage ?: anime.coverImage
-        val posterUrl = state.resolvedArtwork?.poster?.url ?: anime.posterImage ?: anime.coverImage
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // Cinematic Banner + Poster Header
+            // Cinematic BetterPoster Backdrop + Poster Header
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp),
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(bannerUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = anime.preferredTitle,
-                        placeholder = painterResource(R.drawable.artwork_fallback),
-                        error = painterResource(R.drawable.artwork_fallback),
-                        contentScale = ContentScale.Crop,
+                    BetterPosterImage(
+                        anime = anime,
+                        sizePx = 900 to 1350,
                         modifier = Modifier.fillMaxSize(),
                     )
                     Box(
@@ -182,15 +173,9 @@ fun AnimeDetailsScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(posterUrl)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = anime.preferredTitle,
-                            placeholder = painterResource(R.drawable.artwork_fallback),
-                            error = painterResource(R.drawable.artwork_fallback),
-                            contentScale = ContentScale.Crop,
+                        BetterPosterImage(
+                            anime = anime,
+                            sizePx = 600 to 900,
                             modifier = Modifier
                                 .width(124.dp)
                                 .aspectRatio(0.68f)

@@ -10,6 +10,7 @@ import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.repository.AnimeRepository
 import com.rustyneko.app.domain.repository.PreferencesRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,6 +69,9 @@ class DiscoverViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(DiscoverUiState())
     val uiState: StateFlow<DiscoverUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+    private var activeRequestKey: String? = null
+
     init {
         viewModelScope.launch {
             val provider = preferencesRepository.get().defaultCatalogProvider
@@ -117,13 +121,20 @@ class DiscoverViewModel @Inject constructor(
     }
 
     private fun loadPage(reset: Boolean) {
-        viewModelScope.launch {
-            val current = _uiState.value
-            val targetPage = if (reset) 1 else current.page + 1
-            _uiState.value = current.copy(
+        val current = _uiState.value
+        val targetPage = if (reset) 1 else current.page + 1
+        val requestKey = "${current.provider}:${current.category}:$targetPage"
+        if (!reset && requestKey == activeRequestKey) return
+        if (reset) {
+            loadJob?.cancel()
+        }
+        activeRequestKey = requestKey
+
+        loadJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
                 isLoading = reset,
                 isLoadingMore = !reset,
-                errorMessage = if (reset) null else current.errorMessage,
+                errorMessage = if (reset) null else _uiState.value.errorMessage,
             )
 
             val now = LocalDate.now()
@@ -162,6 +173,9 @@ class DiscoverViewModel @Inject constructor(
                         errorMessage = result.error.userMessage(),
                     )
                 }
+            }
+            if (activeRequestKey == requestKey) {
+                activeRequestKey = null
             }
         }
     }

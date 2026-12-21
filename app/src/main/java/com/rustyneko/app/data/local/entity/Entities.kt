@@ -35,6 +35,7 @@ data class AnimeEntity(
     @ColumnInfo(name = "anilist_id") val anilistId: Int? = null,
     @ColumnInfo(name = "mal_id") val malId: Int? = null,
     @ColumnInfo(name = "kitsu_id") val kitsuId: String? = null,
+    @ColumnInfo(name = "imdb_id") val imdbId: String? = null,
     val title: String,
     @ColumnInfo(name = "english_title") val englishTitle: String? = null,
     @ColumnInfo(name = "japanese_title") val japaneseTitle: String? = null,

@@ -2,6 +2,8 @@ package com.rustyneko.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.rustyneko.app.data.artwork.BetterPosterApi
+import com.rustyneko.app.data.artwork.BetterPosterProvider
 import com.rustyneko.app.data.local.DatabaseMigrations
 import com.rustyneko.app.data.local.RustyNekoDatabase
 import com.rustyneko.app.data.local.dao.AnimeDao
@@ -102,7 +104,7 @@ object NetworkModule {
             .writeTimeout(25, TimeUnit.SECONDS)
             .addInterceptor(
                 HttpLoggingInterceptor().apply {
-                    level = HttpLoggingInterceptor.Level.BASIC
+                    level = HttpLoggingInterceptor.Level.NONE
                 },
             )
             .build()
@@ -146,6 +148,16 @@ object NetworkModule {
             .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(OAuthTokenApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideBetterPosterApi(client: OkHttpClient): BetterPosterApi =
+        Retrofit.Builder()
+            .baseUrl(BetterPosterProvider.BASE_URL)
+            .client(client)
+            .addConverterFactory(NetworkJson.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(BetterPosterApi::class.java)
 
     @Provides
     @Singleton

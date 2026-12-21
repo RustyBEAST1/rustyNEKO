@@ -41,6 +41,12 @@ interface AnimeDao {
     @Query("SELECT * FROM anime WHERE kitsu_id = :kitsuId LIMIT 1")
     suspend fun findByKitsuId(kitsuId: String): AnimeEntity?
 
+    @Query("SELECT * FROM anime WHERE imdb_id = :imdbId LIMIT 1")
+    suspend fun findByImdbId(imdbId: String): AnimeEntity?
+
+    @Query("UPDATE anime SET imdb_id = :imdbId WHERE id = :animeId")
+    suspend fun updateImdbId(animeId: Long, imdbId: String)
+
     @Query(
         "SELECT * FROM anime WHERE LOWER(title) = LOWER(:title) " +
             "OR LOWER(COALESCE(english_title, '')) = LOWER(:title) " +

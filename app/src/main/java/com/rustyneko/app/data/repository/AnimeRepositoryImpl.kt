@@ -3,6 +3,7 @@ package com.rustyneko.app.data.repository
 import com.rustyneko.app.core.AppError
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.appCall
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.data.local.dao.AnimeDao
 import com.rustyneko.app.data.local.mapper.toDomain
 import com.rustyneko.app.data.local.mapper.toEntity
@@ -134,6 +135,7 @@ class AnimeRepositoryImpl @Inject constructor(
         anilistId = incoming.anilistId ?: existing.anilistId,
         malId = incoming.malId ?: existing.malId,
         kitsuId = incoming.kitsuId ?: existing.kitsuId,
+        imdbId = incoming.imdbId ?: existing.imdbId,
         title = incoming.title.ifBlank { existing.title },
         englishTitle = incoming.englishTitle ?: existing.englishTitle,
         japaneseTitle = incoming.japaneseTitle ?: existing.japaneseTitle,
@@ -148,9 +150,11 @@ class AnimeRepositoryImpl @Inject constructor(
         airingStatus = if (incoming.airingStatus != com.rustyneko.app.domain.model.AiringStatus.UNKNOWN) incoming.airingStatus else existing.airingStatus,
         studios = incoming.studios.ifEmpty { existing.studios },
         averageRating = incoming.averageRating ?: existing.averageRating,
-        coverImage = incoming.coverImage ?: existing.coverImage,
-        posterImage = incoming.posterImage ?: existing.posterImage,
-        bannerImage = incoming.bannerImage ?: existing.bannerImage,
+        coverImage = BetterPosterUrl.sanitized(incoming.coverImage) ?: BetterPosterUrl.sanitized(existing.coverImage),
+        posterImage = BetterPosterUrl.sanitized(incoming.posterImage)
+            ?: BetterPosterUrl.sanitized(existing.posterImage)
+            ?: BetterPosterUrl.forImdb(incoming.imdbId ?: existing.imdbId),
+        bannerImage = null,
         siteUrl = incoming.siteUrl ?: existing.siteUrl,
     )
 }

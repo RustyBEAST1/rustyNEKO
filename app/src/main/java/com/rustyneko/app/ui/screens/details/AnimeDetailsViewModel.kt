@@ -9,6 +9,7 @@ import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.rustyneko.app.core.AppResult
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.domain.artwork.ResolvedArtwork
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.LibraryEntry
@@ -155,10 +156,9 @@ class AnimeDetailsViewModel @Inject constructor(
     }
 
     private fun extractAtmosphereFor(anime: Anime) {
-        val url = artworkState.value?.poster?.url
-            ?: anime.posterImage
-            ?: anime.coverImage
-            ?: anime.bannerImage
+        val url = BetterPosterUrl.sanitized(artworkState.value?.poster?.url)
+            ?: BetterPosterUrl.forImdb(anime.imdbId)
+            ?: BetterPosterUrl.sanitized(anime.posterImage)
             ?: return
 
         AtmosphereExtractor.getCached(url)?.let {

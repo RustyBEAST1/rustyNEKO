@@ -1,11 +1,15 @@
 # API Integration
 
-`rustyNEKO` abstracts all external anime providers behind `ProviderDataSource` and `RemoteLibraryDataSource` so UI and domain layers remain provider-agnostic.
+`rustyNEKO` integrates anime metadata, tracking, and synchronization providers independently of artwork display:
 
-| Provider | Protocol | Catalog | User Auth | List Sync | Favourites |
-|---|---|---|---|---|---|
-| **AniList** | GraphQL (`https://graphql.anilist.co/`) | Yes | OAuth 2.0 Implicit | Yes | Yes |
-| **MyAnimeList** | REST v2 (`https://api.myanimelist.net/v2/`) | Requires Client ID | OAuth 2.0 PKCE | Yes | No |
-| **Kitsu** | JSON:API (`https://kitsu.io/api/edge/`) | Yes | OAuth Password Grant | Yes | No |
+| Provider | Role | Protocol | Poster Display |
+|---|---|---|---|
+| **AniList** | Metadata, Search, Discovery, User Lists, OAuth | GraphQL (`https://graphql.anilist.co/`) | Prohibited (metadata only) |
+| **MyAnimeList** | Metadata, Search, Rankings, Seasonal, User Lists, OAuth PKCE | REST v2 (`https://api.myanimelist.net/v2/`) | Prohibited (metadata only) |
+| **Kitsu** | Metadata, Search, Categories, User Library | JSON:API (`https://kitsu.io/api/edge/`) | Prohibited (metadata only) |
+| **BetterPosters** | Exclusive Poster Source & IMDb ID Lookup | Stremio Addon + `poster-qa/imdb/poster-default/{imdb_id}.jpg` | Exclusive source |
 
-All HTTP errors, rate limits (`429` with `Retry-After`), and parse failures are mapped into `AppError` via `NetworkSupport.apiCall`.
+## Local Credentials (`local.properties` / Environment Variables)
+Configured in `app/build.gradle.kts` (`local.properties` is in `.gitignore`; secrets are never committed or logged):
+- `ANILIST_CLIENT_ID`, `ANILIST_CLIENT_SECRET`, `ANILIST_REDIRECT_URI` (default: `https://github.com/RustyBEAST1/rustyNEKO`)
+- `MAL_CLIENT_ID`, `MAL_REDIRECT_URI` (default: `rustyneko://mal-callback`)

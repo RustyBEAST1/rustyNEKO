@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,31 +41,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.rustyneko.app.R
 import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.HomeSectionType
 import com.rustyneko.app.domain.model.LibraryItem
 import com.rustyneko.app.ui.components.AnimePosterCard
 import com.rustyneko.app.ui.components.AtmosphereBackdrop
+import com.rustyneko.app.ui.components.BetterPosterImage
 import com.rustyneko.app.ui.components.EmptyStateView
 import com.rustyneko.app.ui.components.ErrorStateView
 import com.rustyneko.app.ui.components.ExpressiveProgressBar
 import com.rustyneko.app.ui.components.GlassPillChip
 import com.rustyneko.app.ui.components.GlassSectionHeader
 import com.rustyneko.app.ui.components.GlassSurface
+import com.rustyneko.app.ui.components.HomeScreenSkeleton
 import com.rustyneko.app.ui.components.RatingBadge
 import com.rustyneko.app.ui.components.RustyNekoWordmark
-import com.rustyneko.app.ui.components.ShimmerBox
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
+import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.animateAnimeAtmosphere
 import com.rustyneko.app.ui.theme.liquidGlass
 import java.time.LocalTime
@@ -79,6 +78,9 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val appearance = LocalAppearanceSettings.current
+    val spacing = LocalAppSpacing.current
+    val listState = rememberLazyListState()
     val targetAtmosphere = state.featuredAtmosphere
         ?: AnimeAtmosphere.default(MaterialTheme.colorScheme.primary)
     val atmosphere = animateAnimeAtmosphere(targetAtmosphere)
@@ -95,18 +97,24 @@ fun HomeScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         AtmosphereBackdrop(atmosphere = atmosphere)
 
+        if (state.isLoading && state.featured == null && state.trending.isEmpty()) {
+            HomeScreenSkeleton()
+            return@Box
+        }
+
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentPadding = PaddingValues(bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing.sectionGap),
         ) {
-            item {
+            item(key = "home_header", contentType = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = spacing.screenHorizontal, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -135,31 +143,9 @@ fun HomeScreen(
                 }
             }
 
-            if (state.isLoading && state.featured == null) {
-                item {
-                    ShimmerBox(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
-                            .padding(horizontal = 20.dp),
-                        shape = RoundedCornerShape(28.dp),
-                    )
-                }
-            } else if (state.featured != null) {
-                item {
-                    FeaturedHeroCard(
-                        anime = state.featured!!,
-                        atmosphere = atmosphere,
-                        onOpen = { onOpenAnime(state.featured!!.id) },
-                        onAdd = { viewModel.quickAddToPlanning(state.featured!!) },
-                    )
-                }
-            }
-
-            // Quick Library & Discover Actions
-            item {
+            item(key = "home_quick_actions", contentType = "chips") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    contentPadding = PaddingValues(horizontal = spacing.screenHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
@@ -194,33 +180,8 @@ fun HomeScreen(
                 }
             }
 
-            if (state.continueWatching.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        GlassSectionHeader(
-                            title = "Continue Watching",
-                            subtitle = "Pick up right where you left off",
-                            actionLabel = "Library",
-                            onActionClick = onOpenLibrary,
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            items(state.continueWatching, key = { it.anime.id }) { item ->
-                                ContinueWatchingCard(
-                                    item = item,
-                                    onOpen = { onOpenAnime(item.anime.id) },
-                                    onIncrement = { viewModel.incrementEpisode(item.anime.id) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             if (state.errorMessage != null && state.trending.isEmpty()) {
-                item {
+                item(key = "home_error", contentType = "error") {
                     ErrorStateView(
                         message = state.errorMessage!!,
                         onRetry = viewModel::refresh,
@@ -228,54 +189,112 @@ fun HomeScreen(
                 }
             }
 
-            if (state.trending.isNotEmpty()) {
-                item {
-                    AnimeRailSection(
-                        title = "Trending Now",
-                        subtitle = "Most talked about on ${state.provider.displayName}",
-                        items = state.trending,
-                        onOpenAnime = onOpenAnime,
-                        onSeeAll = onOpenDiscover,
-                    )
+            appearance.homeSections.filter { it.visible }.forEach { section ->
+                when (section.type) {
+                    HomeSectionType.FEATURED -> {
+                        if (state.featured != null) {
+                            item(key = "sec_featured", contentType = "hero") {
+                                FeaturedHeroCard(
+                                    anime = state.featured!!,
+                                    atmosphere = atmosphere,
+                                    onOpen = { onOpenAnime(state.featured!!.id) },
+                                    onAdd = { viewModel.quickAddToPlanning(state.featured!!) },
+                                )
+                            }
+                        }
+                    }
+
+                    HomeSectionType.CONTINUE_WATCHING -> {
+                        if (state.continueWatching.isNotEmpty()) {
+                            item(key = "sec_continue", contentType = "continue_rail") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    GlassSectionHeader(
+                                        title = "Continue Watching",
+                                        subtitle = "Pick up right where you left off",
+                                        actionLabel = "Library",
+                                        onActionClick = onOpenLibrary,
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = spacing.screenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(spacing.cardGap),
+                                    ) {
+                                        items(
+                                            state.continueWatching,
+                                            key = { it.anime.id },
+                                            contentType = { "continue_card" },
+                                        ) { item ->
+                                            ContinueWatchingCard(
+                                                item = item,
+                                                onOpen = { onOpenAnime(item.anime.id) },
+                                                onIncrement = { viewModel.incrementEpisode(item.anime.id) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HomeSectionType.TRENDING -> {
+                        if (state.trending.isNotEmpty()) {
+                            item(key = "sec_trending", contentType = "anime_rail") {
+                                AnimeRailSection(
+                                    title = "Trending Now",
+                                    subtitle = "Most talked about on ${state.provider.displayName}",
+                                    items = state.trending,
+                                    onOpenAnime = onOpenAnime,
+                                    onSeeAll = onOpenDiscover,
+                                )
+                            }
+                        }
+                    }
+
+                    HomeSectionType.SEASONAL -> {
+                        if (state.seasonal.isNotEmpty()) {
+                            item(key = "sec_seasonal", contentType = "anime_rail") {
+                                AnimeRailSection(
+                                    title = "This Season",
+                                    subtitle = "Currently airing & seasonal highlights",
+                                    items = state.seasonal,
+                                    onOpenAnime = onOpenAnime,
+                                    onSeeAll = onOpenDiscover,
+                                )
+                            }
+                        }
+                    }
+
+                    HomeSectionType.POPULAR -> {
+                        if (state.popular.isNotEmpty()) {
+                            item(key = "sec_popular", contentType = "anime_rail") {
+                                AnimeRailSection(
+                                    title = "All-Time Popular",
+                                    subtitle = "Fan favourites across the community",
+                                    items = state.popular,
+                                    onOpenAnime = onOpenAnime,
+                                    onSeeAll = onOpenDiscover,
+                                )
+                            }
+                        }
+                    }
+
+                    HomeSectionType.RECENTLY_UPDATED -> {
+                        if (state.recentlyUpdated.isNotEmpty()) {
+                            item(key = "sec_recent", contentType = "anime_rail") {
+                                AnimeRailSection(
+                                    title = "Recently Updated",
+                                    subtitle = "Your latest library activity",
+                                    items = state.recentlyUpdated.map { it.anime },
+                                    onOpenAnime = onOpenAnime,
+                                    onSeeAll = onOpenLibrary,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            if (state.seasonal.isNotEmpty()) {
-                item {
-                    AnimeRailSection(
-                        title = "This Season",
-                        subtitle = "Currently airing & seasonal highlights",
-                        items = state.seasonal,
-                        onOpenAnime = onOpenAnime,
-                        onSeeAll = onOpenDiscover,
-                    )
-                }
-            }
-
-            if (state.popular.isNotEmpty()) {
-                item {
-                    AnimeRailSection(
-                        title = "All-Time Popular",
-                        subtitle = "Fan favourites across the community",
-                        items = state.popular,
-                        onOpenAnime = onOpenAnime,
-                        onSeeAll = onOpenDiscover,
-                    )
-                }
-            }
-
-            if (state.recentlyUpdated.isNotEmpty()) {
-                item {
-                    AnimeRailSection(
-                        title = "Recently Updated",
-                        subtitle = "Your latest library activity",
-                        items = state.recentlyUpdated.map { it.anime },
-                        onOpenAnime = onOpenAnime,
-                        onSeeAll = onOpenLibrary,
-                    )
-                }
-            } else if (!state.isLoading && state.trending.isEmpty() && state.errorMessage == null) {
-                item {
+            if (!state.isLoading && state.trending.isEmpty() && state.errorMessage == null) {
+                item(key = "home_empty", contentType = "empty") {
                     EmptyStateView(
                         title = "Your feed is ready",
                         message = "Connect an account in Settings or tap Refresh to load live anime feeds.",
@@ -295,7 +314,6 @@ private fun FeaturedHeroCard(
     onOpen: () -> Unit,
     onAdd: () -> Unit,
 ) {
-    val imageUrl = anime.bannerImage ?: anime.posterImage ?: anime.coverImage
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -304,15 +322,9 @@ private fun FeaturedHeroCard(
             .liquidGlass(shape = RoundedCornerShape(28.dp), elevated = true, tint = atmosphere.accent)
             .clickable(onClick = onOpen),
     ) {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-                .data(imageUrl)
-                .crossfade(true)
-                .build(),
-            contentDescription = anime.preferredTitle,
-            placeholder = painterResource(R.drawable.artwork_fallback),
-            error = painterResource(R.drawable.artwork_fallback),
-            contentScale = ContentScale.Crop,
+        BetterPosterImage(
+            anime = anime,
+            sizePx = 900 to 1350,
             modifier = Modifier.fillMaxSize(),
         )
         Box(
@@ -391,7 +403,6 @@ private fun ContinueWatchingCard(
     onOpen: () -> Unit,
     onIncrement: () -> Unit,
 ) {
-    val imageUrl = item.primaryArtwork ?: item.anime.posterImage ?: item.anime.coverImage
     GlassSurface(
         modifier = Modifier
             .width(260.dp)
@@ -403,15 +414,8 @@ private fun ContinueWatchingCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = item.anime.preferredTitle,
-                placeholder = painterResource(R.drawable.artwork_fallback),
-                error = painterResource(R.drawable.artwork_fallback),
-                contentScale = ContentScale.Crop,
+            BetterPosterImage(
+                anime = item.anime,
                 modifier = Modifier
                     .width(64.dp)
                     .height(92.dp)

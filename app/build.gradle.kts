@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,15 +10,27 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-fun secret(name: String, default: String = ""): String {
-    val value = providers.gradleProperty(name)
-        .orElse(providers.environmentVariable(name))
-        .orElse(default)
-        .get()
-    return value.replace("\\", "\\\\").replace("\"", "\\\"")
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use(::load)
+    }
 }
 
-fun quoted(name: String, default: String = ""): String = "\"${secret(name, default)}\""
+fun secret(vararg names: String, default: String = ""): String {
+    for (name in names) {
+        val fromLocal = localProps.getProperty(name)?.takeIf { it.isNotBlank() }
+        if (fromLocal != null) return fromLocal.replace("\\", "\\\\").replace("\"", "\\\"")
+        val fromGradleOrEnv = providers.gradleProperty(name)
+            .orElse(providers.environmentVariable(name))
+            .orNull
+            ?.takeIf { it.isNotBlank() }
+        if (fromGradleOrEnv != null) return fromGradleOrEnv.replace("\\", "\\\\").replace("\"", "\\\"")
+    }
+    return default.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+fun quoted(vararg names: String, default: String = ""): String = "\"${secret(*names, default = default)}\""
 
 android {
     namespace = "com.rustyneko.app"
@@ -27,16 +40,21 @@ android {
         applicationId = "com.rustyneko.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "ANILIST_CLIENT_ID", quoted("RUSTYNEKO_ANILIST_CLIENT_ID"))
-        buildConfigField("String", "ANILIST_REDIRECT_URI", quoted("RUSTYNEKO_ANILIST_REDIRECT_URI", "rustyneko://anilist-callback"))
-        buildConfigField("String", "MAL_CLIENT_ID", quoted("RUSTYNEKO_MAL_CLIENT_ID"))
-        buildConfigField("String", "MAL_REDIRECT_URI", quoted("RUSTYNEKO_MAL_REDIRECT_URI", "rustyneko://mal-callback"))
-        buildConfigField("String", "KITSU_CLIENT_ID", quoted("RUSTYNEKO_KITSU_CLIENT_ID"))
-        buildConfigField("String", "KITSU_CLIENT_SECRET", quoted("RUSTYNEKO_KITSU_CLIENT_SECRET"))
+        buildConfigField("String", "ANILIST_CLIENT_ID", quoted("ANILIST_CLIENT_ID", "RUSTYNEKO_ANILIST_CLIENT_ID"))
+        buildConfigField("String", "ANILIST_CLIENT_SECRET", quoted("ANILIST_CLIENT_SECRET", "RUSTYNEKO_ANILIST_CLIENT_SECRET"))
+        buildConfigField(
+            "String",
+            "ANILIST_REDIRECT_URI",
+            quoted("ANILIST_REDIRECT_URI", "RUSTYNEKO_ANILIST_REDIRECT_URI", default = "https://github.com/RustyBEAST1/rustyNEKO"),
+        )
+        buildConfigField("String", "MAL_CLIENT_ID", quoted("MAL_CLIENT_ID", "RUSTYNEKO_MAL_CLIENT_ID"))
+        buildConfigField("String", "MAL_REDIRECT_URI", quoted("MAL_REDIRECT_URI", "RUSTYNEKO_MAL_REDIRECT_URI", default = "rustyneko://mal-callback"))
+        buildConfigField("String", "KITSU_CLIENT_ID", quoted("KITSU_CLIENT_ID", "RUSTYNEKO_KITSU_CLIENT_ID"))
+        buildConfigField("String", "KITSU_CLIENT_SECRET", quoted("KITSU_CLIENT_SECRET", "RUSTYNEKO_KITSU_CLIENT_SECRET"))
     }
 
     buildTypes {
@@ -138,3 +156,37 @@ dependencies {
     testImplementation(libs.androidx.test.junit)
     testImplementation(libs.androidx.room.testing)
 }
+
+fun registerVersionedApkExport(buildType: String) {
+    val capitalized = buildType.replaceFirstChar { it.uppercase() }
+    val taskName = "exportVersioned${capitalized}Apk"
+    tasks.register<Copy>(taskName) {
+        val version = android.defaultConfig.versionName ?: "0.1.0"
+        val targetDir = rootProject.layout.projectDirectory.dir("releases/v$version")
+        val targetName = "rustyNEKO-$version-$buildType.apk"
+        val targetFile = targetDir.file(targetName).asFile
+        val sourceDir = layout.buildDirectory.dir("outputs/apk/$buildType")
+
+        doFirst {
+            if (targetFile.exists()) {
+                throw GradleException(
+                    "Release APK already exists at ${targetFile.absolutePath}. " +
+                        "Bump versionName and versionCode in app/build.gradle.kts before building a new APK.",
+                )
+            }
+        }
+
+        from(sourceDir) {
+            include("*.apk")
+        }
+        into(targetDir)
+        rename { targetName }
+    }
+
+    tasks.matching { it.name == "assemble$capitalized" }.configureEach {
+        finalizedBy(taskName)
+    }
+}
+
+registerVersionedApkExport("debug")
+registerVersionedApkExport("release")

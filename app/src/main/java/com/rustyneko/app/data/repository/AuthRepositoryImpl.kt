@@ -58,16 +58,24 @@ class AuthRepositoryImpl @Inject internal constructor(
                     throw ProviderException(
                         AppError.Configuration(
                             provider = Provider.ANILIST,
-                            detail = "AniList Client ID is not configured (RUSTYNEKO_ANILIST_CLIENT_ID in gradle.properties).",
+                            detail = "AniList Client ID is not configured (ANILIST_CLIENT_ID).",
                         ),
                     )
                 }
                 val state = randomToken(24)
                 oauthFlowStore.savePending(Provider.ANILIST, state, null, System.currentTimeMillis())
+                val hasSecret = BuildConfig.ANILIST_CLIENT_SECRET.trim().isNotEmpty()
                 val authUrl = Uri.parse("https://anilist.co/api/v2/oauth/authorize")
                     .buildUpon()
                     .appendQueryParameter("client_id", clientId)
-                    .appendQueryParameter("response_type", "token")
+                    .apply {
+                        if (hasSecret) {
+                            appendQueryParameter("redirect_uri", BuildConfig.ANILIST_REDIRECT_URI)
+                            appendQueryParameter("response_type", "code")
+                        } else {
+                            appendQueryParameter("response_type", "token")
+                        }
+                    }
                     .build()
                     .toString()
                 AuthLaunch(
@@ -136,18 +144,45 @@ class AuthRepositoryImpl @Inject internal constructor(
 
         when (provider) {
             Provider.ANILIST -> {
-                // AniList implicit grant returns token in URL fragment (#access_token=...&expires_in=...)
-                val fragmentParams = parseFragment(parsedUri.fragment)
-                val accessToken = fragmentParams["access_token"]
-                    ?: parsedUri.getQueryParameter("access_token")
-                    ?: throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
-                val expiresIn = (fragmentParams["expires_in"] ?: parsedUri.getQueryParameter("expires_in"))?.toLongOrNull()
-                val expiresAt = expiresIn?.let { System.currentTimeMillis() + it * 1000L }
-                oauthFlowStore.clear()
-                completeSignIn(
-                    provider = Provider.ANILIST,
-                    tokens = OAuthTokens(accessToken = accessToken, expiresAt = expiresAt),
-                )
+                val code = parsedUri.getQueryParameter("code")
+                if (!code.isNullOrBlank() && BuildConfig.ANILIST_CLIENT_SECRET.isNotBlank()) {
+                    oauthFlowStore.clear()
+                    val tokenResp = apiCall(Provider.ANILIST) {
+                        oauthTokenApi.token(
+                            url = "https://anilist.co/api/v2/oauth/token",
+                            fields = formBody(
+                                mapOf(
+                                    "grant_type" to "authorization_code",
+                                    "client_id" to BuildConfig.ANILIST_CLIENT_ID,
+                                    "client_secret" to BuildConfig.ANILIST_CLIENT_SECRET,
+                                    "redirect_uri" to BuildConfig.ANILIST_REDIRECT_URI,
+                                    "code" to code,
+                                ),
+                            ),
+                            headers = emptyMap(),
+                        )
+                    }
+                    val accessToken = tokenResp.str("access_token")
+                        ?: throw ProviderException(AppError.Parse(Provider.ANILIST, "Missing access_token"))
+                    val expiresAt = tokenResp.long("expires_in")?.let { System.currentTimeMillis() + it * 1000L }
+                    completeSignIn(
+                        provider = Provider.ANILIST,
+                        tokens = OAuthTokens(accessToken = accessToken, expiresAt = expiresAt),
+                    )
+                } else {
+                    // AniList implicit grant returns token in URL fragment (#access_token=...&expires_in=...)
+                    val fragmentParams = parseFragment(parsedUri.fragment)
+                    val accessToken = fragmentParams["access_token"]
+                        ?: parsedUri.getQueryParameter("access_token")
+                        ?: throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
+                    val expiresIn = (fragmentParams["expires_in"] ?: parsedUri.getQueryParameter("expires_in"))?.toLongOrNull()
+                    val expiresAt = expiresIn?.let { System.currentTimeMillis() + it * 1000L }
+                    oauthFlowStore.clear()
+                    completeSignIn(
+                        provider = Provider.ANILIST,
+                        tokens = OAuthTokens(accessToken = accessToken, expiresAt = expiresAt),
+                    )
+                }
             }
 
             Provider.MYANIMELIST -> {

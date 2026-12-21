@@ -1,5 +1,6 @@
 package com.rustyneko.app.data.local.mapper
 
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.data.local.entity.AnimeEntity
 import com.rustyneko.app.data.local.entity.CachedArtworkEntity
 import com.rustyneko.app.data.local.entity.ConnectedAccountEntity
@@ -33,6 +34,7 @@ fun AnimeEntity.toDomain(): Anime = Anime(
     anilistId = anilistId,
     malId = malId,
     kitsuId = kitsuId,
+    imdbId = imdbId,
     title = title,
     englishTitle = englishTitle,
     japaneseTitle = japaneseTitle,
@@ -47,9 +49,9 @@ fun AnimeEntity.toDomain(): Anime = Anime(
     airingStatus = airingStatus,
     studios = studios,
     averageRating = averageRating,
-    coverImage = coverImage,
-    posterImage = posterImage,
-    bannerImage = bannerImage,
+    coverImage = BetterPosterUrl.sanitized(coverImage),
+    posterImage = BetterPosterUrl.sanitized(posterImage) ?: BetterPosterUrl.forImdb(imdbId),
+    bannerImage = BetterPosterUrl.sanitized(bannerImage),
     sourceProvider = sourceProvider,
     siteUrl = siteUrl,
     updatedAt = updatedAt,
@@ -60,6 +62,7 @@ fun Anime.toEntity(): AnimeEntity = AnimeEntity(
     anilistId = anilistId,
     malId = malId,
     kitsuId = kitsuId,
+    imdbId = imdbId,
     title = title,
     englishTitle = englishTitle,
     japaneseTitle = japaneseTitle,
@@ -74,9 +77,9 @@ fun Anime.toEntity(): AnimeEntity = AnimeEntity(
     airingStatus = airingStatus,
     studios = studios,
     averageRating = averageRating,
-    coverImage = coverImage,
-    posterImage = posterImage,
-    bannerImage = bannerImage,
+    coverImage = BetterPosterUrl.sanitized(coverImage),
+    posterImage = BetterPosterUrl.sanitized(posterImage) ?: BetterPosterUrl.forImdb(imdbId),
+    bannerImage = BetterPosterUrl.sanitized(bannerImage),
     sourceProvider = sourceProvider,
     siteUrl = siteUrl,
     updatedAt = updatedAt,
@@ -116,12 +119,15 @@ fun LibraryEntry.toEntity(): LibraryEntryEntity = LibraryEntryEntity(
     lastModifiedProvider = lastModifiedProvider,
 )
 
-fun LibraryEntryWithAnime.toDomain(): LibraryItem = LibraryItem(
-    entry = entry.toDomain(),
-    anime = anime.toDomain(),
-    primaryArtwork = anime.coverImage ?: anime.posterImage,
-    bannerArtwork = anime.bannerImage,
-)
+fun LibraryEntryWithAnime.toDomain(): LibraryItem {
+    val domainAnime = anime.toDomain()
+    return LibraryItem(
+        entry = entry.toDomain(),
+        anime = domainAnime,
+        primaryArtwork = BetterPosterUrl.sanitized(domainAnime.posterImage),
+        bannerArtwork = null,
+    )
+}
 
 fun EpisodeProgressEntity.toDomain(): EpisodeProgress = EpisodeProgress(id, animeId, episodeNumber, watchedAt)
 

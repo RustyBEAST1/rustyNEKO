@@ -1,5 +1,6 @@
 package com.rustyneko.app.domain.artwork
 
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.Provider
 
@@ -25,6 +26,9 @@ data class ArtworkSelection(
     val aspectRatio: Double?,
     val score: Double,
     val isLowResolutionFallback: Boolean,
+    val sourceLabel: String = source.displayName,
+    val matchConfidence: Double? = null,
+    val matchedId: String? = null,
 )
 
 data class ResolvedArtwork(
@@ -46,26 +50,14 @@ object ArtworkPolicy {
     const val POSTER_TARGET_RATIO = 2.0 / 3.0
     const val BANNER_TARGET_RATIO = 16.0 / 9.0
 
-    private val trustedHostSuffixes = listOf(
-        "anilist.co",
-        "myanimelist.net",
-        "kitsu.io",
-        "kitsu.app",
-    )
+    private val trustedHostSuffixes = listOf("btttr.cc")
 
     /**
-     * Validates an image URL without performing network I/O. Only HTTPS URLs on the catalog
-     * providers' image CDNs are accepted; arbitrary/scraped or local URLs are rejected.
+     * Enforces the exclusive BetterPoster URL policy. Only
+     * `https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg` URLs are accepted.
      */
-    fun isValidImageUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
-        if (!parsed.scheme.equals("https", ignoreCase = true)) return false
-        val host = parsed.host?.lowercase() ?: return false
-        if (parsed.userInfo != null || parsed.port !in listOf(-1, 443)) return false
-        if (host == "localhost" || host.endsWith(".local")) return false
-        return trustedHostSuffixes.any { suffix -> host == suffix || host.endsWith(".$suffix") }
-    }
+    fun isValidImageUrl(url: String?): Boolean =
+        BetterPosterUrl.isExclusiveBetterPosterUrl(url)
 
     fun normalizeUrl(url: String): String = url.trim().substringBefore('#')
 }
@@ -73,31 +65,10 @@ object ArtworkPolicy {
 /** Pure artwork selection logic shared by the repository and unit tests. */
 class ArtworkResolver {
     fun candidates(anime: Anime): List<ArtworkCandidate> = buildList {
-        val cover = anime.coverImage?.takeIf(ArtworkPolicy::isValidImageUrl)
-        val poster = anime.posterImage?.takeIf(ArtworkPolicy::isValidImageUrl)
-        val banner = anime.bannerImage?.takeIf(ArtworkPolicy::isValidImageUrl)
-
-        // Portrait candidates. AniList extraLarge = 460x650; Kitsu large poster = 550x780.
-        if (cover != null) {
-            inferPortraitDimensions(cover, anime.sourceProvider)?.let { (w, h) ->
-                add(ArtworkCandidate(cover, ArtworkKind.POSTER, anime.sourceProvider, w, h, "cover"))
-            } ?: add(ArtworkCandidate(cover, ArtworkKind.POSTER, anime.sourceProvider, null, null, "cover"))
-        }
-        if (poster != null && poster != cover) {
-            inferPortraitDimensions(poster, anime.sourceProvider)?.let { (w, h) ->
-                add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, w, h, "poster"))
-            } ?: add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, null, null, "poster"))
-        }
-        if (banner != null) {
-            val dims = when (anime.sourceProvider) {
-                Provider.KITSU -> 3360 to 800
-                Provider.ANILIST -> 1900 to 400
-                Provider.MYANIMELIST -> null
-            }
-            add(ArtworkCandidate(banner, ArtworkKind.BANNER, anime.sourceProvider, dims?.first, dims?.second, "banner"))
-        }
-        if (cover != null && poster != null && cover != poster) {
-            add(ArtworkCandidate(poster, ArtworkKind.ALTERNATIVE, anime.sourceProvider, 550, 780, "alternative-poster"))
+        val poster = (BetterPosterUrl.forImdb(anime.imdbId) ?: anime.posterImage)
+            ?.takeIf(ArtworkPolicy::isValidImageUrl)
+        if (poster != null) {
+            add(ArtworkCandidate(poster, ArtworkKind.POSTER, anime.sourceProvider, 1000, 1500, "betterposter-qa"))
         }
     }
 
@@ -106,8 +77,9 @@ class ArtworkResolver {
         highQualityOnly: Boolean = true,
         providerPriority: List<Provider> = listOf(Provider.ANILIST, Provider.MYANIMELIST, Provider.KITSU),
         now: Long = System.currentTimeMillis(),
+        extraCandidates: List<ArtworkCandidate> = emptyList(),
     ): ResolvedArtwork {
-        val unique = candidates(anime)
+        val unique = (extraCandidates + candidates(anime))
             .distinctBy { ArtworkPolicy.normalizeUrl(it.url) }
         val poster = pick(unique, ArtworkKind.POSTER, highQualityOnly, providerPriority)
         val banner = pick(unique, ArtworkKind.BANNER, highQualityOnly, providerPriority)
@@ -173,7 +145,9 @@ class ArtworkResolver {
         val ratioScore = if (ratio == null) 0.65 else (1.0 - (kotlin.math.abs(ratio - targetRatio) / targetRatio)).coerceIn(0.0, 1.0)
         val priorityIndex = priority.indexOf(candidate.source).let { if (it < 0) priority.size else it }
         val priorityScore = if (priority.isEmpty()) 0.5 else 1.0 - (priorityIndex.toDouble() / priority.size)
-        val score = resolutionScore * 0.65 + ratioScore * 0.25 + priorityScore * 0.10
+        val isBetterPoster = candidate.label?.startsWith("betterposter") == true
+        val sourceBoost = if (isBetterPoster) 0.12 else 0.0
+        val score = resolutionScore * 0.65 + ratioScore * 0.25 + priorityScore * 0.10 + sourceBoost
         return ArtworkSelection(
             url = ArtworkPolicy.normalizeUrl(candidate.url),
             kind = candidate.kind,
@@ -183,6 +157,7 @@ class ArtworkResolver {
             aspectRatio = ratio,
             score = score,
             isLowResolutionFallback = false,
+            sourceLabel = if (isBetterPoster) "BetterPosters" else candidate.source.displayName,
         )
     }
 

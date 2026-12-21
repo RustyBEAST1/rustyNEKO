@@ -29,18 +29,6 @@ internal object KitsuMapper {
         val ja = titles?.str("ja_jp")?.takeIf { it.isNotBlank() }
         val romaji = titles?.str("en_jp")?.takeIf { it.isNotBlank() }
 
-        val posterObj = attrs.obj("posterImage")
-        val posterUrl = posterObj?.str("original")
-            ?: posterObj?.str("large")
-            ?: posterObj?.str("medium")
-        val coverUrl = posterObj?.str("large")
-            ?: posterObj?.str("medium")
-            ?: posterUrl
-        val coverObj = attrs.obj("coverImage")
-        val bannerUrl = coverObj?.str("original")
-            ?: coverObj?.str("large")
-            ?: coverObj?.str("small")
-
         val categoryIds = resource.obj("relationships")
             ?.obj("categories")
             ?.arr("data")
@@ -72,9 +60,9 @@ internal object KitsuMapper {
             episodeCount = attrs.int("episodeCount")?.takeIf { it > 0 },
             airingStatus = mapAiringStatus(attrs.str("status")),
             averageRating = rating10,
-            coverImage = coverUrl,
-            posterImage = posterUrl,
-            bannerImage = bannerUrl,
+            coverImage = null,
+            posterImage = null,
+            bannerImage = null,
             sourceProvider = Provider.KITSU,
             siteUrl = "https://kitsu.io/anime/$id",
         )

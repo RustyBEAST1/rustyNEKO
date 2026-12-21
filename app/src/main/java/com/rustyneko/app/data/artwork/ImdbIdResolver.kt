@@ -1,0 +1,191 @@
+package com.rustyneko.app.data.artwork
+
+import android.util.Log
+import com.rustyneko.app.data.remote.arr
+import com.rustyneko.app.data.remote.obj
+import com.rustyneko.app.data.remote.objOrNull
+import com.rustyneko.app.data.remote.str
+import com.rustyneko.app.data.remote.stringOrNull
+import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.AnimeFormat
+import com.rustyneko.app.domain.sync.AnimeMatcher
+import kotlinx.serialization.json.JsonObject
+import java.net.URLEncoder
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.abs
+
+@Singleton
+class ImdbIdResolver @Inject constructor(
+    private val api: BetterPosterApi,
+    private val cache: PosterCache,
+) {
+    @Volatile
+    private var catalogMetas: List<JsonObject>? = null
+
+    suspend fun resolveImdbId(anime: Anime, forceRefresh: Boolean = false): String? {
+        // 1. Check already-attached IMDb ID on domain model or Room
+        anime.imdbId?.takeIf(BetterPosterUrl::isValidImdbId)?.let { return it }
+        if (!forceRefresh && anime.id > 0L) {
+            cache.getPersistedImdbId(anime.id)?.let { return it }
+        }
+        externalKeys(anime).firstNotNullOfOrNull { cache.getImdbByKey(it) }?.let { imdb ->
+            if (anime.id > 0L) cache.persistImdbId(anime.id, imdb)
+            return imdb
+        }
+
+        val stremioType = if (anime.format == AnimeFormat.MOVIE) "movie" else "series"
+
+        // 2. Check BetterPosters curated anime catalogs first for series
+        if (stremioType == "series") {
+            val catalog = getOrFetchAnimeCatalog()
+            val catalogMatch = bestMatch(anime, catalog)
+            if (catalogMatch != null) {
+                val imdb = extractImdbFromMetaOrFetch(stremioType, catalogMatch.first)
+                if (imdb != null) {
+                    persistMapping(anime, imdb, catalogMatch.second, "catalog")
+                    return imdb
+                }
+            }
+        }
+
+        // 3. Query BetterPosters bp-search across preferred titles
+        val queries = (listOfNotNull(anime.englishTitle, anime.title) + anime.alternativeTitles)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(3)
+
+        for (query in queries) {
+            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            val response = runCatching { api.search(stremioType, encoded) }.getOrElse { err ->
+                Log.w(TAG, "IMDb search lookup failed for '${anime.title}': ${err.message}")
+                null
+            } ?: continue
+            if (!response.isSuccessful) continue
+
+            val metas = response.body()?.arr("metas").orEmpty().mapNotNull { it.objOrNull() }
+            val match = bestMatch(anime, metas) ?: continue
+            val imdb = extractImdbFromMetaOrFetch(stremioType, match.first)
+            if (imdb != null) {
+                persistMapping(anime, imdb, match.second, "bp-search")
+                return imdb
+            }
+        }
+
+        return null
+    }
+
+    private suspend fun extractImdbFromMetaOrFetch(stremioType: String, summaryMeta: JsonObject): String? {
+        extractImdbDirectly(summaryMeta)?.let { return it }
+        val remoteId = summaryMeta.str("id") ?: return null
+        val detailResponse = runCatching { api.meta(stremioType, remoteId) }.getOrNull() ?: return null
+        if (!detailResponse.isSuccessful) return null
+        val fullMeta = detailResponse.body()?.obj("meta") ?: return null
+        return extractImdbDirectly(fullMeta)
+    }
+
+    internal fun extractImdbDirectly(meta: JsonObject): String? {
+        // Direct id ("tt1234567")
+        BetterPosterUrl.extractImdbId(meta.str("id"))?.let { return it }
+
+        // Links array entry with category == "imdb"
+        meta.arr("links").orEmpty().forEach { el ->
+            val link = el.objOrNull() ?: return@forEach
+            if (link.str("category").equals("imdb", ignoreCase = true)) {
+                BetterPosterUrl.extractImdbId(link.str("url"))?.let { return it }
+            }
+        }
+
+        // Poster URL or video episode IDs often embed tt...
+        BetterPosterUrl.extractImdbId(meta.str("poster"))?.let { return it }
+        meta.arr("videos").orEmpty().firstOrNull()?.objOrNull()?.str("id")?.let { videoId ->
+            BetterPosterUrl.extractImdbId(videoId)?.let { return it }
+        }
+        return null
+    }
+
+    internal fun scoreMatch(anime: Anime, meta: JsonObject): Double {
+        val candidateName = meta.str("name")?.trim() ?: return 0.0
+        val normalizedCandidate = AnimeMatcher.normalizeTitle(candidateName)
+        if (normalizedCandidate.isEmpty()) return 0.0
+
+        val animeTitles = anime.allTitles.map { AnimeMatcher.normalizeTitle(it) }.filter { it.isNotEmpty() }
+        if (animeTitles.isEmpty()) return 0.0
+
+        val titleScore = when {
+            normalizedCandidate in animeTitles -> 0.72
+            animeTitles.any { it.contains(normalizedCandidate) || normalizedCandidate.contains(it) } -> 0.56
+            else -> tokenOverlapScore(animeTitles.first(), normalizedCandidate) * 0.55
+        }
+        if (titleScore < 0.40) return 0.0
+
+        val metaYear = meta.str("year")?.take(4)?.toIntOrNull()
+            ?: meta.str("releaseInfo")?.take(4)?.toIntOrNull()
+        val yearBonus = when {
+            anime.releaseYear == null || metaYear == null -> 0.08
+            anime.releaseYear == metaYear -> 0.18
+            abs(anime.releaseYear - metaYear) == 1 -> 0.10
+            else -> -0.25
+        }
+
+        val genres = meta.arr("genres").orEmpty().mapNotNull { it.stringOrNull()?.lowercase() }
+        val animeGenreBonus = if ("animation" in genres || "anime" in genres) 0.10 else 0.0
+
+        return (titleScore + yearBonus + animeGenreBonus).coerceIn(0.0, 1.0)
+    }
+
+    private fun bestMatch(anime: Anime, metas: List<JsonObject>): Pair<JsonObject, Double>? =
+        metas.mapNotNull { meta ->
+            val score = scoreMatch(anime, meta)
+            if (score >= MIN_CONFIDENCE) meta to score else null
+        }.maxByOrNull { it.second }
+
+    private suspend fun getOrFetchAnimeCatalog(): List<JsonObject> {
+        catalogMetas?.let { return it }
+        val collected = buildList {
+            runCatching { api.topAnime() }.getOrNull()
+                ?.takeIf { it.isSuccessful }
+                ?.body()?.arr("metas").orEmpty()
+                .mapNotNull { it.objOrNull() }
+                .let(::addAll)
+            runCatching { api.comingAnime() }.getOrNull()
+                ?.takeIf { it.isSuccessful }
+                ?.body()?.arr("metas").orEmpty()
+                .mapNotNull { it.objOrNull() }
+                .let(::addAll)
+        }.distinctBy { it.str("id") }
+        if (collected.isNotEmpty()) {
+            catalogMetas = collected
+        }
+        return collected
+    }
+
+    private suspend fun persistMapping(anime: Anime, imdbId: String, confidence: Double, via: String) {
+        externalKeys(anime).forEach { cache.putImdbByKey(it, imdbId) }
+        if (anime.id > 0L) {
+            cache.persistImdbId(anime.id, imdbId)
+        }
+        Log.d(TAG, "Resolved IMDb ID for '${anime.preferredTitle}' -> $imdbId (confidence=${"%.2f".format(confidence)}, via=$via)")
+    }
+
+    private fun externalKeys(anime: Anime): List<String> = buildList {
+        anime.anilistId?.let { add("anilist:$it") }
+        anime.malId?.let { add("mal:$it") }
+        anime.kitsuId?.let { add("kitsu:$it") }
+    }
+
+    private fun tokenOverlapScore(a: String, b: String): Double {
+        val tokensA = a.split(" ").filter { it.length > 1 }.toSet()
+        val tokensB = b.split(" ").filter { it.length > 1 }.toSet()
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return 0.0
+        val intersection = tokensA.intersect(tokensB).size.toDouble()
+        val union = tokensA.union(tokensB).size.toDouble()
+        return intersection / union
+    }
+
+    companion object {
+        private const val TAG = "ImdbIdResolver"
+        const val MIN_CONFIDENCE = 0.72
+    }
+}

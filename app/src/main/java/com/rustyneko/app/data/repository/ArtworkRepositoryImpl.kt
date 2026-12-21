@@ -1,9 +1,13 @@
 package com.rustyneko.app.data.repository
 
+import android.util.Log
 import com.rustyneko.app.core.AppError
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.ProviderException
 import com.rustyneko.app.core.appCall
+import com.rustyneko.app.data.artwork.BetterPosterProvider
+import com.rustyneko.app.data.artwork.BetterPosterRepository
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.data.local.dao.AnimeDao
 import com.rustyneko.app.data.local.dao.CachedArtworkDao
 import com.rustyneko.app.data.local.mapper.toDomain
@@ -25,24 +29,24 @@ class ArtworkRepositoryImpl @Inject constructor(
     private val cachedArtworkDao: CachedArtworkDao,
     private val preferencesRepository: PreferencesRepository,
     private val resolver: ArtworkResolver,
+    private val betterPosterRepository: BetterPosterRepository,
+    private val betterPosterProvider: BetterPosterProvider,
 ) : ArtworkRepository {
 
     override suspend fun resolve(animeId: Long, forceRefresh: Boolean): AppResult<ResolvedArtwork> = appCall {
         if (!forceRefresh) {
             val cached = cachedArtworkDao.getForAnime(animeId)
-            if (cached.isNotEmpty()) {
-                val poster = cached.firstOrNull { it.kind == ArtworkKind.POSTER && it.isSelected }?.toSelection()
-                val banner = cached.firstOrNull { it.kind == ArtworkKind.BANNER && it.isSelected }?.toSelection()
-                val alts = cached.filter { it.kind == ArtworkKind.ALTERNATIVE }.map { it.toSelection() }
-                if (poster != null || banner != null) {
-                    return@appCall ResolvedArtwork(
-                        animeId = animeId,
-                        poster = poster,
-                        banner = banner,
-                        alternatives = alts,
-                        resolvedAt = cached.maxOfOrNull { it.lastCheckedAt } ?: 0L,
-                    )
-                }
+            val cachedPoster = cached.firstOrNull {
+                it.kind == ArtworkKind.POSTER && it.isSelected && BetterPosterUrl.isExclusiveBetterPosterUrl(it.url)
+            }?.toSelection()
+            if (cachedPoster != null) {
+                return@appCall ResolvedArtwork(
+                    animeId = animeId,
+                    poster = cachedPoster,
+                    banner = null,
+                    alternatives = emptyList(),
+                    resolvedAt = cached.maxOfOrNull { it.lastCheckedAt } ?: 0L,
+                )
             }
         }
 
@@ -50,41 +54,53 @@ class ArtworkRepositoryImpl @Inject constructor(
             ?: throw ProviderException(AppError.NotFound(detail = "Anime $animeId not found for artwork"))
         val prefs = preferencesRepository.get()
         val now = System.currentTimeMillis()
+
+        val resolution = betterPosterRepository.resolvePoster(anime, forceRefresh = forceRefresh)
+        val candidate = betterPosterProvider.toCandidate(anime, resolution)
+
         val resolved = resolver.resolve(
-            anime = anime,
+            anime = anime.copy(imdbId = resolution.imdbId ?: anime.imdbId),
             highQualityOnly = prefs.highQualityArtworkOnly,
             providerPriority = prefs.providerPriority,
             now = now,
+            extraCandidates = listOfNotNull(candidate),
         )
 
-        val entities = buildList {
-            resolved.poster?.let { add(it.toEntity(animeId, selected = true, verified = false, now = now)) }
-            resolved.banner?.let { add(it.toEntity(animeId, selected = true, verified = false, now = now)) }
-            resolved.alternatives.forEach { add(it.toEntity(animeId, selected = false, verified = false, now = now)) }
-        }
+        Log.d(
+            TAG,
+            "Resolved BetterPoster for '${anime.preferredTitle}' (id=$animeId, imdb=${resolution.imdbId}): " +
+                "hasPoster=${resolved.poster != null}",
+        )
+
         cachedArtworkDao.deleteForAnime(animeId)
-        if (entities.isNotEmpty()) {
-            cachedArtworkDao.upsertAll(entities)
+        resolved.poster?.let { poster ->
+            cachedArtworkDao.upsertAll(
+                listOf(poster.toEntity(animeId, selected = true, verified = false, now = now)),
+            )
         }
         resolved
     }
 
     override fun observeArtwork(animeId: Long): Flow<ResolvedArtwork?> =
         cachedArtworkDao.observeForAnime(animeId).map { entries ->
-            if (entries.isEmpty()) return@map null
-            val poster = entries.firstOrNull { it.kind == ArtworkKind.POSTER && it.isSelected }?.toSelection()
-            val banner = entries.firstOrNull { it.kind == ArtworkKind.BANNER && it.isSelected }?.toSelection()
-            val alts = entries.filter { it.kind == ArtworkKind.ALTERNATIVE }.map { it.toSelection() }
+            val poster = entries.firstOrNull {
+                it.kind == ArtworkKind.POSTER && it.isSelected && BetterPosterUrl.isExclusiveBetterPosterUrl(it.url)
+            }?.toSelection() ?: return@map null
             ResolvedArtwork(
                 animeId = animeId,
                 poster = poster,
-                banner = banner,
-                alternatives = alts,
+                banner = null,
+                alternatives = emptyList(),
                 resolvedAt = entries.maxOfOrNull { it.lastCheckedAt } ?: 0L,
             )
         }
 
     override suspend fun invalidate(animeId: Long) {
+        betterPosterRepository.invalidate(animeId)
         cachedArtworkDao.deleteForAnime(animeId)
+    }
+
+    companion object {
+        private const val TAG = "ArtworkRepository"
     }
 }

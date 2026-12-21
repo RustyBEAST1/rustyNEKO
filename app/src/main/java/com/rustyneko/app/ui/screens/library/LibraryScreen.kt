@@ -18,14 +18,16 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -43,25 +45,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.rustyneko.app.R
 import com.rustyneko.app.domain.model.LibraryItem
 import com.rustyneko.app.domain.model.LibrarySort
 import com.rustyneko.app.domain.model.TrackingStatus
 import com.rustyneko.app.ui.components.AnimePosterCard
+import com.rustyneko.app.ui.components.BetterPosterImage
 import com.rustyneko.app.ui.components.EmptyStateView
 import com.rustyneko.app.ui.components.ExpressiveProgressBar
 import com.rustyneko.app.ui.components.GlassPillChip
 import com.rustyneko.app.ui.components.GlassSurface
 import com.rustyneko.app.ui.components.StatusPill
+import com.rustyneko.app.ui.components.gridCellsFor
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
+import com.rustyneko.app.ui.theme.LocalAppDimensions
+import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.liquidGlass
 
 @Composable
@@ -72,6 +73,12 @@ fun LibraryScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val appearance = LocalAppearanceSettings.current
+    val dims = LocalAppDimensions.current
+    val spacing = LocalAppSpacing.current
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val gridCells = gridCellsFor(appearance, dims)
 
     Column(
         modifier = Modifier
@@ -109,7 +116,7 @@ fun LibraryScreen(
                             onClick = { sortMenuExpanded = true },
                             modifier = Modifier.liquidGlass(shape = CircleShape),
                         ) {
-                            Icon(Icons.Rounded.Sort, contentDescription = "Sort")
+                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort")
                         }
                         DropdownMenu(
                             expanded = sortMenuExpanded,
@@ -188,17 +195,27 @@ fun LibraryScreen(
             )
         } else if (state.isGridView) {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(140.dp),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 110.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                state = gridState,
+                columns = gridCells,
+                contentPadding = PaddingValues(
+                    start = spacing.screenHorizontal,
+                    end = spacing.screenHorizontal,
+                    top = 8.dp,
+                    bottom = 110.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(spacing.cardGap),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                items(state.items, key = { it.anime.id }) { item ->
+                items(
+                    state.items,
+                    key = { it.anime.id },
+                    contentType = { "library_poster" },
+                ) { item ->
                     val total = item.entry.totalEpisodes?.toString() ?: "?"
                     AnimePosterCard(
                         anime = item.anime,
                         onClick = { onOpenAnime(item.anime.id) },
-                        cardWidth = 160.dp,
+                        cardWidth = dims.posterWidth,
                         badgeText = "Ep ${item.entry.currentEpisode}/$total",
                         isFavourite = item.entry.isFavourite,
                     )
@@ -206,10 +223,20 @@ fun LibraryScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 110.dp),
+                state = listState,
+                contentPadding = PaddingValues(
+                    start = spacing.screenHorizontal,
+                    end = spacing.screenHorizontal,
+                    top = 8.dp,
+                    bottom = 110.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(state.items, key = { it.anime.id }) { item ->
+                items(
+                    state.items,
+                    key = { it.anime.id },
+                    contentType = { "library_row" },
+                ) { item ->
                     LibraryListRow(
                         item = item,
                         onOpen = { onOpenAnime(item.anime.id) },
@@ -227,7 +254,6 @@ private fun LibraryListRow(
     onOpen: () -> Unit,
     onIncrement: () -> Unit,
 ) {
-    val imageUrl = item.primaryArtwork ?: item.anime.posterImage ?: item.anime.coverImage
     GlassSurface(
         modifier = Modifier
             .fillMaxWidth()
@@ -239,15 +265,8 @@ private fun LibraryListRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = item.anime.preferredTitle,
-                placeholder = painterResource(R.drawable.artwork_fallback),
-                error = painterResource(R.drawable.artwork_fallback),
-                contentScale = ContentScale.Crop,
+            BetterPosterImage(
+                anime = item.anime,
                 modifier = Modifier
                     .width(62.dp)
                     .height(88.dp)

@@ -49,6 +49,7 @@ import com.rustyneko.app.ui.theme.liquidGlass
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onOpenAppearance: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -57,6 +58,13 @@ fun SettingsScreen(
         KitsuSignInDialog(
             onDismiss = viewModel::dismissKitsuDialog,
             onConfirm = viewModel::signInKitsu,
+        )
+    }
+
+    if (state.showAniListCallbackDialog) {
+        AniListRedirectDialog(
+            onDismiss = viewModel::dismissAniListDialog,
+            onConfirm = viewModel::completeAniListRedirect,
         )
     }
 
@@ -90,11 +98,27 @@ fun SettingsScreen(
             }
         }
 
-        // Appearance
+        // Appearance Studio Entry
         item {
             GlassSurface(modifier = Modifier.fillMaxWidth(), elevated = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Appearance Studio", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Themes, AMOLED, custom accents, Liquid Glass, typography, layout & live preview",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Button(onClick = onOpenAppearance, shape = CircleShape) {
+                            Text("Customize")
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { mode ->
                             GlassPillChip(
@@ -249,6 +273,46 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AniListRedirectDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var callbackInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Complete AniList Sign-In") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "After authorizing in the browser, paste the redirected URL (or authorization code) here if it did not return automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = callbackInput,
+                    onValueChange = { callbackInput = it },
+                    label = { Text("Redirect URL or Code") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(callbackInput) },
+                enabled = callbackInput.isNotBlank(),
+            ) {
+                Text("Connect")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

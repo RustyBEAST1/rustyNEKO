@@ -2,7 +2,7 @@
 
 `RustyNekoDatabase` (Room v2, schema exported to `app/schemas/`) provides offline-first persistence across 11 tables:
 
-- `anime` — Unified anime metadata with AniList, MAL, and Kitsu external IDs.
+- `anime` — Unified anime metadata with AniList, MAL, Kitsu, and resolved IMDb (`imdb_id`, `MIGRATION_2_3`) external IDs.
 - `library_entries` — Personal tracking state, progress, rating, dates, notes, and `dirtyProviders`.
 - `episode_progress` — Per-episode watch timestamps.
 - `favourites` — Favourite anime IDs.

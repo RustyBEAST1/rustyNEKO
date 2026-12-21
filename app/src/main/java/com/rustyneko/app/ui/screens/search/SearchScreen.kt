@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,7 +44,11 @@ import com.rustyneko.app.ui.components.AnimePosterCard
 import com.rustyneko.app.ui.components.EmptyStateView
 import com.rustyneko.app.ui.components.ErrorStateView
 import com.rustyneko.app.ui.components.GlassPillChip
-import com.rustyneko.app.ui.components.ShimmerBox
+import com.rustyneko.app.ui.components.SearchResultSkeleton
+import com.rustyneko.app.ui.components.gridCellsFor
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
+import com.rustyneko.app.ui.theme.LocalAppDimensions
+import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.liquidGlass
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -53,6 +58,11 @@ fun SearchScreen(
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val appearance = LocalAppearanceSettings.current
+    val dims = LocalAppDimensions.current
+    val spacing = LocalAppSpacing.current
+    val gridState = rememberLazyGridState()
+    val gridCells = gridCellsFor(appearance, dims)
 
     Column(
         modifier = Modifier
@@ -122,20 +132,7 @@ fun SearchScreen(
 
         when {
             state.isLoading -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(140.dp),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 110.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(6) {
-                        ShimmerBox(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(0.68f),
-                        )
-                    }
-                }
+                SearchResultSkeleton()
             }
 
             state.errorMessage != null -> {
@@ -197,16 +194,26 @@ fun SearchScreen(
 
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(140.dp),
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 110.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    state = gridState,
+                    columns = gridCells,
+                    contentPadding = PaddingValues(
+                        start = spacing.screenHorizontal,
+                        end = spacing.screenHorizontal,
+                        top = 6.dp,
+                        bottom = 110.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.cardGap),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    items(state.visibleResults, key = { "${it.id}:${it.title}" }) { anime ->
+                    items(
+                        state.visibleResults,
+                        key = { "${it.id}:${it.title}" },
+                        contentType = { "anime_poster" },
+                    ) { anime ->
                         AnimePosterCard(
                             anime = anime,
                             onClick = { onOpenAnime(anime.id) },
-                            cardWidth = 160.dp,
+                            cardWidth = dims.posterWidth,
                         )
                     }
                 }

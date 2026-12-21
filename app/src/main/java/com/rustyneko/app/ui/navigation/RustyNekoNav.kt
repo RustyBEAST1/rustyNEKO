@@ -1,5 +1,10 @@
 package com.rustyneko.app.ui.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,9 +50,13 @@ import com.rustyneko.app.ui.screens.home.HomeScreen
 import com.rustyneko.app.ui.screens.library.LibraryScreen
 import com.rustyneko.app.ui.screens.profile.ProfileScreen
 import com.rustyneko.app.ui.screens.search.SearchScreen
+import com.rustyneko.app.ui.screens.settings.AppearanceScreen
 import com.rustyneko.app.ui.screens.settings.SettingsScreen
 import com.rustyneko.app.ui.screens.statistics.StatisticsScreen
+import com.rustyneko.app.ui.theme.AppMotion
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
 import com.rustyneko.app.ui.theme.liquidGlass
+import com.rustyneko.app.domain.model.NavBarStyle
 
 sealed class Route(val path: String) {
     data object Home : Route("home")
@@ -57,6 +66,7 @@ sealed class Route(val path: String) {
     data object Profile : Route("profile")
     data object Statistics : Route("statistics")
     data object Settings : Route("settings")
+    data object Appearance : Route("appearance")
     data object AnimeDetails : Route("details/{animeId}") {
         fun create(animeId: Long): String = "details/$animeId"
     }
@@ -94,10 +104,24 @@ fun RustyNekoAppShell(
                 .fillMaxSize()
                 .padding(bottom = innerPadding.calculateBottomPadding().coerceAtMost(0.dp)),
         ) {
+            val appearance = LocalAppearanceSettings.current
+            val navDuration = AppMotion.duration(260, appearance)
             NavHost(
                 navController = navController,
                 startDestination = Route.Home.path,
                 modifier = Modifier.fillMaxSize(),
+                enterTransition = {
+                    fadeIn(tween(navDuration)) + slideInHorizontally(tween(navDuration)) { it / 16 }
+                },
+                exitTransition = {
+                    fadeOut(tween(navDuration))
+                },
+                popEnterTransition = {
+                    fadeIn(tween(navDuration))
+                },
+                popExitTransition = {
+                    fadeOut(tween(navDuration)) + slideOutHorizontally(tween(navDuration)) { it / 16 }
+                },
             ) {
                 composable(Route.Home.path) {
                     HomeScreen(
@@ -135,7 +159,13 @@ fun RustyNekoAppShell(
                     StatisticsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Route.Settings.path) {
-                    SettingsScreen(onBack = { navController.popBackStack() })
+                    SettingsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenAppearance = { navController.navigate(Route.Appearance.path) },
+                    )
+                }
+                composable(Route.Appearance.path) {
+                    AppearanceScreen(onBack = { navController.popBackStack() })
                 }
                 composable(
                     route = Route.AnimeDetails.path,
@@ -146,13 +176,29 @@ fun RustyNekoAppShell(
             }
 
             if (showBottomBar) {
-                LiquidGlassBottomBar(
-                    currentRoute = currentDestination?.route,
-                    onNavigate = { path -> navController.navigateTab(path) },
-                    modifier = Modifier
+                val appearance = LocalAppearanceSettings.current
+                val barModifier = when (appearance.navBarStyle) {
+                    NavBarStyle.FLOATING_PILL -> Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+
+                    NavBarStyle.DOCKED_BAR -> Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+
+                    NavBarStyle.COMPACT_ICONS -> Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 32.dp, vertical = 10.dp)
+                }
+                LiquidGlassBottomBar(
+                    currentRoute = currentDestination?.route,
+                    navBarStyle = appearance.navBarStyle,
+                    showLabels = appearance.showNavLabels,
+                    onNavigate = { path -> navController.navigateTab(path) },
+                    modifier = barModifier,
                 )
             }
         }
@@ -172,20 +218,26 @@ private fun NavHostController.navigateTab(route: String) {
 @Composable
 private fun LiquidGlassBottomBar(
     currentRoute: String?,
+    navBarStyle: NavBarStyle,
+    showLabels: Boolean,
     onNavigate: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = if (navBarStyle == NavBarStyle.DOCKED_BAR) {
+        androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    } else {
+        CircleShape
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .liquidGlass(shape = CircleShape, elevated = true, elevation = 14.dp)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .liquidGlass(shape = shape, elevated = true, elevation = 14.dp)
+            .padding(horizontal = 10.dp, vertical = if (navBarStyle == NavBarStyle.COMPACT_ICONS) 6.dp else 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TopDestinations.forEach { dest ->
             val selected = currentRoute == dest.route.path
-            val tint = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
             val contentColor = if (selected) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -203,14 +255,16 @@ private fun LiquidGlassBottomBar(
                     imageVector = dest.icon,
                     contentDescription = dest.label,
                     tint = contentColor,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(if (navBarStyle == NavBarStyle.COMPACT_ICONS) 20.dp else 22.dp),
                 )
-                Text(
-                    text = dest.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                )
+                if (showLabels && navBarStyle != NavBarStyle.COMPACT_ICONS) {
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
             }
         }
     }

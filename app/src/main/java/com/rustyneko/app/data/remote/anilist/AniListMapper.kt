@@ -9,7 +9,6 @@ import com.rustyneko.app.data.remote.obj
 import com.rustyneko.app.data.remote.objOrNull
 import com.rustyneko.app.data.remote.str
 import com.rustyneko.app.data.remote.stringOrNull
-import com.rustyneko.app.domain.artwork.ArtworkPolicy
 import com.rustyneko.app.domain.model.AiringStatus
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeFormat
@@ -31,11 +30,6 @@ internal object AniListMapper {
         val romaji = titleObj?.str("romaji")?.takeIf { it.isNotBlank() }
         val english = titleObj?.str("english")?.takeIf { it.isNotBlank() }
         val native = titleObj?.str("native")?.takeIf { it.isNotBlank() }
-        val cover = json.obj("coverImage")
-        val extraLarge = cover?.str("extraLarge")?.takeIf(ArtworkPolicy::isValidImageUrl)
-        val large = cover?.str("large")?.takeIf(ArtworkPolicy::isValidImageUrl)
-        val medium = cover?.str("medium")?.takeIf(ArtworkPolicy::isValidImageUrl)
-        val banner = json.str("bannerImage")?.takeIf(ArtworkPolicy::isValidImageUrl)
         val status = when (json.str("status")) {
             "RELEASING" -> AiringStatus.AIRING
             "FINISHED" -> AiringStatus.FINISHED
@@ -61,9 +55,9 @@ internal object AniListMapper {
             airingStatus = status,
             studios = json.obj("studios")?.arr("nodes")?.mapNotNull { it.objOrNull()?.str("name") } ?: emptyList(),
             averageRating = (json.double("averageScore") ?: json.double("meanScore"))?.div(10.0),
-            coverImage = extraLarge ?: large ?: medium,
-            posterImage = large ?: medium ?: extraLarge,
-            bannerImage = banner,
+            coverImage = null,
+            posterImage = null,
+            bannerImage = null,
             sourceProvider = Provider.ANILIST,
             siteUrl = json.str("siteUrl"),
             updatedAt = (json.long("updatedAt") ?: 0L) * 1000L,

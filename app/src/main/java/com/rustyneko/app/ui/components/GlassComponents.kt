@@ -6,8 +6,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,10 +60,19 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.rustyneko.app.R
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.AppearanceSettings
+import com.rustyneko.app.domain.model.BackgroundStyle
+import com.rustyneko.app.domain.model.GridColumns
 import com.rustyneko.app.domain.model.TrackingStatus
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
+import com.rustyneko.app.ui.theme.AppDimensions
+import com.rustyneko.app.ui.theme.AppMotion
+import com.rustyneko.app.ui.theme.LocalAppearanceSettings
+import com.rustyneko.app.ui.theme.LocalAppDimensions
 import com.rustyneko.app.ui.theme.LocalLiquidGlass
+import com.rustyneko.app.ui.theme.LocalPosterRepository
 import com.rustyneko.app.ui.theme.RatingGold
 import com.rustyneko.app.ui.theme.StatusCompleted
 import com.rustyneko.app.ui.theme.StatusDropped
@@ -66,24 +80,33 @@ import com.rustyneko.app.ui.theme.StatusOnHold
 import com.rustyneko.app.ui.theme.StatusPlanning
 import com.rustyneko.app.ui.theme.StatusWatching
 import com.rustyneko.app.ui.theme.liquidGlass
+import com.rustyneko.app.ui.theme.pressScale
 import java.util.Locale
 
 @Composable
 fun GlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape? = null,
     elevated: Boolean = false,
     tint: Color? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val dims = LocalAppDimensions.current
+    val resolvedShape = shape ?: RoundedCornerShape(dims.cardCornerRadius)
     Box(
         modifier = modifier
-            .liquidGlass(shape = shape, elevated = elevated, tint = tint)
+            .liquidGlass(shape = resolvedShape, elevated = elevated, tint = tint)
             .padding(contentPadding),
         content = content,
     )
 }
+
+fun gridCellsFor(appearance: AppearanceSettings, dims: AppDimensions): GridCells =
+    when (appearance.gridColumns) {
+        GridColumns.AUTO -> GridCells.Adaptive(dims.posterWidth)
+        else -> GridCells.Fixed(appearance.gridColumns.count)
+    }
 
 @Composable
 fun GlassPillChip(
@@ -95,11 +118,13 @@ fun GlassPillChip(
 ) {
     val shape = CircleShape
     val tint = if (selected) accentColor.copy(alpha = 0.28f) else null
+    val interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .pressScale(interactionSource)
             .liquidGlass(shape = shape, elevated = selected, tint = tint, elevation = if (selected) 6.dp else 2.dp)
             .clip(shape)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -217,13 +242,18 @@ fun ExpressiveProgressBar(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val progress = when {
+    val targetProgress = when {
         total != null && total > 0 -> (current.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         current > 0 -> 0.35f
         else -> 0f
     }
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = AppMotion.standardTween(320),
+        label = "episodeProgress",
+    )
     LinearProgressIndicator(
-        progress = { progress },
+        progress = { animatedProgress },
         modifier = modifier
             .fillMaxWidth()
             .height(6.dp)
@@ -233,38 +263,87 @@ fun ExpressiveProgressBar(
     )
 }
 
+/**
+ * Exclusive BetterPoster image component. Resolves `https://btttr.cc/poster-qa/imdb/poster-default/{imdb_id}.jpg`
+ * via the centralized [BetterPosterRepository] and renders the local placeholder when unavailable.
+ */
+@Composable
+fun BetterPosterImage(
+    anime: Anime,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    sizePx: Pair<Int, Int> = 480 to 720,
+    onResolvedUrl: ((String?) -> Unit)? = null,
+) {
+    val posterRepo = LocalPosterRepository.current
+    val initialUrl = remember(anime.id, anime.imdbId, anime.posterImage) {
+        BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage)
+    }
+    val resolvedState by produceState<Pair<Boolean, String?>>(
+        initialValue = (initialUrl != null) to initialUrl,
+        key1 = anime.id,
+        key2 = anime.imdbId,
+        key3 = anime.title,
+    ) {
+        if (initialUrl != null) {
+            value = true to initialUrl
+            onResolvedUrl?.invoke(initialUrl)
+            return@produceState
+        }
+        val url = posterRepo?.let { BetterPosterUrl.sanitized(it.resolvePoster(anime).posterUrl) }
+        value = true to url
+        onResolvedUrl?.invoke(url)
+    }
+
+    val (finished, posterUrl) = resolvedState
+    if (!finished) {
+        SkeletonBone(modifier = modifier)
+        return
+    }
+
+    AsyncImage(
+        model = ImageRequest.Builder(LocalContext.current)
+            .data(posterUrl)
+            .crossfade(true)
+            .size(sizePx.first, sizePx.second)
+            .build(),
+        contentDescription = anime.preferredTitle,
+        placeholder = painterResource(R.drawable.artwork_fallback),
+        error = painterResource(R.drawable.artwork_fallback),
+        fallback = painterResource(R.drawable.artwork_fallback),
+        contentScale = contentScale,
+        modifier = modifier,
+    )
+}
+
 @Composable
 fun AnimePosterCard(
     anime: Anime,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cardWidth: Dp = 140.dp,
+    cardWidth: Dp = LocalAppDimensions.current.posterWidth,
+    aspectRatio: Float = LocalAppDimensions.current.posterAspectRatio,
     badgeText: String? = null,
     isFavourite: Boolean = false,
 ) {
-    val imageUrl = anime.posterImage ?: anime.coverImage ?: anime.bannerImage
+    val dims = LocalAppDimensions.current
+    val cardShape = RoundedCornerShape(dims.cardCornerRadius)
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .width(cardWidth)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+            .pressScale(interactionSource)
+            .clip(cardShape)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(0.68f)
-                .liquidGlass(shape = RoundedCornerShape(18.dp), elevated = true),
+                .aspectRatio(aspectRatio)
+                .liquidGlass(shape = cardShape, elevated = true),
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = anime.preferredTitle,
-                placeholder = painterResource(R.drawable.artwork_fallback),
-                error = painterResource(R.drawable.artwork_fallback),
-                fallback = painterResource(R.drawable.artwork_fallback),
-                contentScale = ContentScale.Crop,
+            BetterPosterImage(
+                anime = anime,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -356,14 +435,25 @@ fun AtmosphereBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val bg = MaterialTheme.colorScheme.background
+    val appearance = LocalAppearanceSettings.current
+    val style = appearance.backgroundStyle
+    if (style == BackgroundStyle.SOLID) {
+        Box(modifier = modifier.fillMaxSize().background(bg))
+        return
+    }
+    val glowAlpha = if (style == BackgroundStyle.SUBTLE_TINT) {
+        (appearance.backgroundTintStrength * 0.45f).coerceIn(0.05f, 0.22f)
+    } else {
+        (appearance.backgroundTintStrength * 1.1f).coerceIn(0.10f, 0.42f)
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        atmosphere.ambientGlow,
-                        atmosphere.surfaceTint.copy(alpha = 0.08f),
+                        atmosphere.accent.copy(alpha = glowAlpha),
+                        atmosphere.surfaceTint.copy(alpha = glowAlpha * 0.3f),
                         bg,
                     ),
                     center = Offset(300f, 180f),

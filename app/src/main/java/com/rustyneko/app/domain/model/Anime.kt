@@ -79,6 +79,7 @@ data class Anime(
     val anilistId: Int? = null,
     val malId: Int? = null,
     val kitsuId: String? = null,
+    val imdbId: String? = null,
     val title: String,
     val englishTitle: String? = null,
     val japaneseTitle: String? = null,

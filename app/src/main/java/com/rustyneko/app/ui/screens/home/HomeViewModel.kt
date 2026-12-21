@@ -9,6 +9,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.userMessage
+import com.rustyneko.app.data.artwork.BetterPosterUrl
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeSeason
 import com.rustyneko.app.domain.model.LibraryItem
@@ -20,6 +21,7 @@ import com.rustyneko.app.domain.repository.LibraryRepository
 import com.rustyneko.app.domain.repository.PreferencesRepository
 import com.rustyneko.app.domain.usecase.GetHomeFeedUseCase
 import com.rustyneko.app.domain.usecase.ObserveLibraryUseCase
+import com.rustyneko.app.domain.usecase.ResolveArtworkUseCase
 import com.rustyneko.app.domain.usecase.UpdateEpisodeProgressUseCase
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
 import com.rustyneko.app.ui.theme.AtmosphereExtractor
@@ -55,6 +57,7 @@ class HomeViewModel @Inject constructor(
     private val updateEpisodeProgress: UpdateEpisodeProgressUseCase,
     private val preferencesRepository: PreferencesRepository,
     private val libraryRepository: LibraryRepository,
+    private val resolveArtwork: ResolveArtworkUseCase,
 ) : ViewModel() {
 
     private val feedState = MutableStateFlow(FeedSnapshot())
@@ -128,9 +131,31 @@ class HomeViewModel @Inject constructor(
             )
 
             val hero = trendingList.firstOrNull() ?: popularList.firstOrNull()
-            val heroUrl = hero?.bannerImage ?: hero?.posterImage ?: hero?.coverImage
-            if (heroUrl != null) {
-                extractAtmosphere(heroUrl)
+            if (hero != null) {
+                val resolvedHeroArt = (resolveArtwork(hero.id) as? AppResult.Success)?.data
+                val resolvedUrl = BetterPosterUrl.sanitized(resolvedHeroArt?.poster?.url)
+                if (resolvedUrl != null) {
+                    val updatedHero = hero.copy(posterImage = resolvedUrl)
+                    feedState.value = feedState.value.copy(
+                        trending = trendingList.map { if (it.id == hero.id) updatedHero else it },
+                    )
+                    extractAtmosphere(resolvedUrl)
+                }
+            }
+
+            // Lazily enrich top visible rail posters with BetterPosters in the background
+            val toEnrich = (trendingList.take(6) + seasonalList.take(6) + popularList.take(6)).distinctBy { it.id }
+            for (anime in toEnrich) {
+                if (anime.id == 0L) continue
+                val res = (resolveArtwork(anime.id) as? AppResult.Success)?.data ?: continue
+                val newPoster = BetterPosterUrl.sanitized(res.poster?.url) ?: continue
+                if (newPoster != anime.posterImage) {
+                    feedState.value = feedState.value.copy(
+                        trending = feedState.value.trending.map { if (it.id == anime.id) it.copy(posterImage = newPoster) else it },
+                        seasonal = feedState.value.seasonal.map { if (it.id == anime.id) it.copy(posterImage = newPoster) else it },
+                        popular = feedState.value.popular.map { if (it.id == anime.id) it.copy(posterImage = newPoster) else it },
+                    )
+                }
             }
         }
     }
