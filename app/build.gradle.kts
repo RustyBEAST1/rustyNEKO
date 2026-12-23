@@ -44,8 +44,8 @@ android {
         applicationId = "com.rustyneko.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.1.0"
+        versionCode = 17
+        versionName = "2.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", quoted("ANILIST_CLIENT_ID", "RUSTYNEKO_ANILIST_CLIENT_ID"))

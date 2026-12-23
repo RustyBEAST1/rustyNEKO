@@ -1,6 +1,13 @@
 # rustyNEKO
 
+<p align="center">
+  <img src="docs/assets/rustyneko-logo.jpg" alt="rustyNEKO Logo" width="110" />
+</p>
+
 ![rustyNEKO Showcase](docs/assets/rustyneko-showcase.jpg)
+
+## App Screenshots
+![rustyNEKO App Screenshots](docs/assets/rustyneko-screenshots.jpg)
 
 **Your anime. Your journey.**
 
