@@ -9,6 +9,10 @@ import com.rustyneko.app.data.remote.stringOrNull
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeFormat
 import com.rustyneko.app.domain.sync.AnimeMatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import retrofit2.Response
 import retrofit2.http.GET
@@ -39,6 +43,12 @@ class ImdbIdResolver @Inject constructor(
     @Volatile
     private var catalogMetas: List<JsonObject>? = null
 
+    @Volatile
+    private var lastCatalogAttemptAt: Long = 0L
+
+    private val catalogMutex = Mutex()
+    private val lookupSemaphore = Semaphore(3)
+
     suspend fun resolveImdbId(anime: Anime, forceRefresh: Boolean = false): String? {
         anime.imdbId?.takeIf(BetterPosterUrl::isValidImdbId)?.let { return it }
         if (!forceRefresh && anime.id > 0L) {
@@ -48,66 +58,94 @@ class ImdbIdResolver @Inject constructor(
             if (anime.id > 0L) cache.persistImdbId(anime.id, imdb)
             return imdb
         }
+        val negKey = negativeKey(anime)
+        if (!forceRefresh && cache.isNegativelyCached(negKey)) {
+            return null
+        }
 
         val stremioType = if (anime.format == AnimeFormat.MOVIE) "movie" else "series"
 
-        // 1. Check BetterPosters curated anime catalogs first for series
-        if (stremioType == "series") {
-            val catalog = getOrFetchAnimeCatalog()
-            val catalogMatch = bestMatch(anime, catalog)
-            if (catalogMatch != null) {
-                val imdb = extractImdbFromMetaOrFetch(stremioType, catalogMatch.first)
-                if (imdb != null) {
-                    persistMapping(anime, imdb, catalogMatch.second, "betterposters-catalog")
-                    return imdb
+        return lookupSemaphore.withPermit {
+            if (!forceRefresh && cache.isNegativelyCached(negKey)) {
+                return@withPermit null
+            }
+            var hadNetworkFailure = false
+
+            // 1. Check BetterPosters curated anime catalogs first for series
+            if (stremioType == "series") {
+                val catalog = getOrFetchAnimeCatalog()
+                val catalogMatch = bestMatch(anime, catalog)
+                if (catalogMatch != null) {
+                    val imdb = extractImdbFromMetaOrFetch(stremioType, catalogMatch.first)
+                    if (imdb != null) {
+                        persistMapping(anime, imdb, catalogMatch.second, "betterposters-catalog")
+                        return@withPermit imdb
+                    }
                 }
             }
-        }
 
-        val queries = (listOfNotNull(anime.englishTitle, anime.title) + anime.alternativeTitles)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .take(3)
+            val queries = (listOfNotNull(anime.englishTitle, anime.title) + anime.alternativeTitles)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(3)
 
-        // 2. Query BetterPosters bp-search + meta enrichment
-        for (query in queries) {
-            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-            val response = runCatching { api.search(stremioType, encoded) }.getOrElse { err ->
-                Log.w(TAG, "BetterPosters search failed for '${anime.title}': ${err.message}")
-                null
-            } ?: continue
-            if (!response.isSuccessful) continue
-
-            val metas = response.body()?.arr("metas").orEmpty().mapNotNull { it.objOrNull() }
-            val match = bestMatch(anime, metas) ?: continue
-            val imdb = extractImdbFromMetaOrFetch(stremioType, match.first)
-            if (imdb != null) {
-                persistMapping(anime, imdb, match.second, "betterposters-search")
-                return imdb
-            }
-        }
-
-        // 3. Fallback IMDb lookup via Cinemeta (verified by title, year, and Animation genre)
-        val cinemeta = cinemetaApi
-        if (cinemeta != null) {
-            for (query in queries.take(2)) {
+            // 2. Query BetterPosters bp-search + meta enrichment
+            for (query in queries) {
                 val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-                val response = runCatching { cinemeta.search(stremioType, encoded) }.getOrNull() ?: continue
-                if (!response.isSuccessful) continue
+                val response = runCatching { api.search(stremioType, encoded) }.getOrElse { err ->
+                    hadNetworkFailure = true
+                    Log.w(TAG, "BetterPosters search failed for '${anime.title}': ${err.message}")
+                    null
+                } ?: continue
+                if (!response.isSuccessful) {
+                    hadNetworkFailure = true
+                    continue
+                }
 
                 val metas = response.body()?.arr("metas").orEmpty().mapNotNull { it.objOrNull() }
                 val match = bestMatch(anime, metas) ?: continue
-                val imdb = extractImdbDirectly(match.first)
+                val imdb = extractImdbFromMetaOrFetch(stremioType, match.first)
                 if (imdb != null) {
-                    persistMapping(anime, imdb, match.second, "cinemeta")
-                    return imdb
+                    persistMapping(anime, imdb, match.second, "betterposters-search")
+                    return@withPermit imdb
                 }
             }
-        }
 
-        return null
+            // 3. Fallback IMDb lookup via Cinemeta (verified by title, year, and Animation genre)
+            val cinemeta = cinemetaApi
+            if (cinemeta != null) {
+                for (query in queries.take(2)) {
+                    val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+                    val response = runCatching { cinemeta.search(stremioType, encoded) }.getOrElse {
+                        hadNetworkFailure = true
+                        null
+                    } ?: continue
+                    if (!response.isSuccessful) {
+                        hadNetworkFailure = true
+                        continue
+                    }
+
+                    val metas = response.body()?.arr("metas").orEmpty().mapNotNull { it.objOrNull() }
+                    val match = bestMatch(anime, metas) ?: continue
+                    val imdb = extractImdbDirectly(match.first)
+                    if (imdb != null) {
+                        persistMapping(anime, imdb, match.second, "cinemeta")
+                        return@withPermit imdb
+                    }
+                }
+            }
+
+            if (!hadNetworkFailure) {
+                cache.markUnresolved(negKey)
+            }
+            null
+        }
     }
+
+    private fun negativeKey(anime: Anime): String =
+        externalKeys(anime).firstOrNull()
+            ?: "${anime.format.name}:${anime.releaseYear ?: 0}:${AnimeMatcher.normalizeTitle(anime.preferredTitle)}"
 
     private suspend fun extractImdbFromMetaOrFetch(stremioType: String, summaryMeta: JsonObject): String? {
         extractImdbDirectly(summaryMeta)?.let { return it }
@@ -141,10 +179,13 @@ class ImdbIdResolver @Inject constructor(
         val animeTitles = anime.allTitles.map { AnimeMatcher.normalizeTitle(it) }.filter { it.isNotEmpty() }
         if (animeTitles.isEmpty()) return 0.0
 
+        val candidateTokens = AnimeMatcher.normalizeTitleTokens(candidateName)
+        val animeTokenTitles = anime.allTitles.map { AnimeMatcher.normalizeTitleTokens(it) }.filter { it.isNotEmpty() }
+
         val titleScore = when {
             normalizedCandidate in animeTitles -> 0.72
             animeTitles.any { it.contains(normalizedCandidate) || normalizedCandidate.contains(it) } -> 0.56
-            else -> tokenOverlapScore(animeTitles.first(), normalizedCandidate) * 0.55
+            else -> (animeTokenTitles.maxOfOrNull { tokenOverlapScore(it, candidateTokens) } ?: 0.0) * 0.55
         }
         if (titleScore < 0.40) return 0.0
 
@@ -171,22 +212,30 @@ class ImdbIdResolver @Inject constructor(
 
     private suspend fun getOrFetchAnimeCatalog(): List<JsonObject> {
         catalogMetas?.let { return it }
-        val collected = buildList {
-            runCatching { api.topAnime() }.getOrNull()
-                ?.takeIf { it.isSuccessful }
-                ?.body()?.arr("metas").orEmpty()
-                .mapNotNull { it.objOrNull() }
-                .let(::addAll)
-            runCatching { api.comingAnime() }.getOrNull()
-                ?.takeIf { it.isSuccessful }
-                ?.body()?.arr("metas").orEmpty()
-                .mapNotNull { it.objOrNull() }
-                .let(::addAll)
-        }.distinctBy { it.str("id") }
-        if (collected.isNotEmpty()) {
-            catalogMetas = collected
+        return catalogMutex.withLock {
+            catalogMetas?.let { return@withLock it }
+            val now = System.currentTimeMillis()
+            if (lastCatalogAttemptAt > 0L && now - lastCatalogAttemptAt < CATALOG_RETRY_COOLDOWN_MS) {
+                return@withLock emptyList()
+            }
+            lastCatalogAttemptAt = now
+            val collected = buildList {
+                runCatching { api.topAnime() }.getOrNull()
+                    ?.takeIf { it.isSuccessful }
+                    ?.body()?.arr("metas").orEmpty()
+                    .mapNotNull { it.objOrNull() }
+                    .let(::addAll)
+                runCatching { api.comingAnime() }.getOrNull()
+                    ?.takeIf { it.isSuccessful }
+                    ?.body()?.arr("metas").orEmpty()
+                    .mapNotNull { it.objOrNull() }
+                    .let(::addAll)
+            }.distinctBy { it.str("id") }
+            if (collected.isNotEmpty()) {
+                catalogMetas = collected
+            }
+            collected
         }
-        return collected
     }
 
     private suspend fun persistMapping(anime: Anime, imdbId: String, confidence: Double, via: String) {
@@ -215,5 +264,6 @@ class ImdbIdResolver @Inject constructor(
     companion object {
         private const val TAG = "ImdbIdResolver"
         const val MIN_CONFIDENCE = 0.72
+        private const val CATALOG_RETRY_COOLDOWN_MS = 60_000L
     }
 }

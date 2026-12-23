@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome Kitsune-Neko Crest for Android 13+ themed icons -->
+    <path
+        android:pathData="M29,70 L25,47 L30,25 L45,37 L63,37 L78,25 L83,47 L79,70 Q54,84 29,70 Z"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M32.5,43 L32,31 L41,38 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M75.5,43 L76,31 L67,38 Z" />
+    <path
+        android:pathData="M37,53 L48,57.5 M71,53 L60,57.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+    <path
+        android:pathData="M47,66.5 Q54.5,69 62,64"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.2" />
+</vector>

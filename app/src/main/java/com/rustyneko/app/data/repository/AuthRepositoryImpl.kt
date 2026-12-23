@@ -27,6 +27,8 @@ import com.rustyneko.app.domain.model.RemoteLibraryDataSource
 import com.rustyneko.app.domain.repository.AuthRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.security.SecureRandom
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,6 +43,7 @@ class AuthRepositoryImpl @Inject internal constructor(
 ) : AuthRepository {
 
     private val secureRandom = SecureRandom()
+    private val refreshMutex = Mutex()
 
     override fun observeAccounts(): Flow<List<ConnectedAccount>> =
         connectedAccountDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -70,6 +73,7 @@ class AuthRepositoryImpl @Inject internal constructor(
                 val authUrl = Uri.parse(ApiConfig.ANILIST_AUTH_URL)
                     .buildUpon()
                     .appendQueryParameter("client_id", clientId)
+                    .appendQueryParameter("state", state)
                     .apply {
                         if (hasSecret) {
                             appendQueryParameter("redirect_uri", ApiConfig.anilistRedirectUri)
@@ -147,6 +151,13 @@ class AuthRepositoryImpl @Inject internal constructor(
 
         when (provider) {
             Provider.ANILIST -> {
+                val pending = oauthFlowStore.getPending()
+                val fragmentParams = parseFragment(parsedUri.fragment)
+                val stateParam = parsedUri.getQueryParameter("state") ?: fragmentParams["state"]
+                if (pending != null && pending.provider == Provider.ANILIST && stateParam != null && stateParam != pending.state) {
+                    oauthFlowStore.clear()
+                    throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
+                }
                 val code = parsedUri.getQueryParameter("code")
                 if (!code.isNullOrBlank() && ApiConfig.anilistClientSecret.isNotEmpty()) {
                     oauthFlowStore.clear()
@@ -174,7 +185,6 @@ class AuthRepositoryImpl @Inject internal constructor(
                     )
                 } else {
                     // AniList implicit grant returns token in URL fragment (#access_token=...&expires_in=...)
-                    val fragmentParams = parseFragment(parsedUri.fragment)
                     val accessToken = fragmentParams["access_token"]
                         ?: parsedUri.getQueryParameter("access_token")
                         ?: throw ProviderException(AppError.Unauthorized(Provider.ANILIST))
@@ -306,13 +316,40 @@ class AuthRepositoryImpl @Inject internal constructor(
     }
 
     private suspend fun getValidAccessToken(provider: Provider): String? {
-        val access = tokenVault.getAccessToken(provider) ?: return null
+        val access = tokenVault.getAccessToken(provider)
         val account = connectedAccountDao.get(provider)
+        if (access == null) {
+            // Keystore decryption failed or token missing: clean up orphaned account row so UI reflects reality.
+            if (account != null) {
+                tokenVault.clear(provider)
+                connectedAccountDao.delete(provider)
+            }
+            return null
+        }
         val expiresAt = account?.tokenExpiresAt
         if (expiresAt != null && expiresAt - System.currentTimeMillis() < 60_000L) {
-            val refresh = tokenVault.getRefreshToken(provider)
-            if (!refresh.isNullOrBlank()) {
-                return runCatching { refreshOAuthToken(provider, refresh) }.getOrNull() ?: access
+            return refreshMutex.withLock {
+                val latestAccess = tokenVault.getAccessToken(provider)
+                val latestExpiry = connectedAccountDao.get(provider)?.tokenExpiresAt
+                if (latestAccess != null && latestExpiry != null && latestExpiry - System.currentTimeMillis() >= 60_000L) {
+                    return@withLock latestAccess
+                }
+                val refresh = tokenVault.getRefreshToken(provider)
+                if (!refresh.isNullOrBlank()) {
+                    try {
+                        refreshOAuthToken(provider, refresh)
+                    } catch (e: ProviderException) {
+                        if (e.error is AppError.Unauthorized) {
+                            tokenVault.clear(provider)
+                            connectedAccountDao.delete(provider)
+                        }
+                        throw e
+                    }
+                } else if (latestExpiry != null && latestExpiry <= System.currentTimeMillis()) {
+                    null
+                } else {
+                    latestAccess
+                }
             }
         }
         return access

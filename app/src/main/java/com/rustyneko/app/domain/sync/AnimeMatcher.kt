@@ -42,6 +42,14 @@ object AnimeMatcher {
         return folded.replace(Regex("[^a-z0-9]+"), "")
     }
 
+    fun normalizeTitleTokens(raw: String): String {
+        val folded = Normalizer.normalize(raw, Normalizer.Form.NFKD)
+            .replace(Regex("\\p{M}+"), "")
+            .lowercase()
+            .replace("&", " and ")
+        return folded.replace(Regex("[^a-z0-9]+"), " ").trim()
+    }
+
     private fun sameProviderId(first: String?, second: String?): Boolean =
         !first.isNullOrBlank() && !second.isNullOrBlank() && first == second
 }

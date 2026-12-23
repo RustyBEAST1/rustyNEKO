@@ -2,6 +2,8 @@ package com.rustyneko.app.data.artwork
 
 import android.util.Log
 import com.rustyneko.app.domain.model.Anime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,41 +23,46 @@ class PosterResolver @Inject constructor(
                     fallbackUrl = cached.fallbackUrl ?: fallback,
                 )
             }
-            val existingImdb = anime.imdbId?.takeIf(BetterPosterUrl::isValidImdbId)
-                ?: cache.getPersistedImdbId(anime.id)
-            if (existingImdb != null) {
-                val url = BetterPosterUrl.forImdb(existingImdb)?.takeUnless { cache.isUrlMarkedFailed(it) }
-                val resolution = PosterResolution(
+        }
+
+        return withContext(Dispatchers.IO) {
+            if (!forceRefresh) {
+                val existingImdb = anime.imdbId?.takeIf(BetterPosterUrl::isValidImdbId)
+                    ?: cache.getPersistedImdbId(anime.id)
+                if (existingImdb != null) {
+                    val url = BetterPosterUrl.forImdb(existingImdb)?.takeUnless { cache.isUrlMarkedFailed(it) }
+                    val resolution = PosterResolution(
+                        animeId = anime.id,
+                        imdbId = existingImdb,
+                        primaryUrl = url,
+                        fallbackUrl = fallback,
+                        resolvedAt = System.currentTimeMillis(),
+                    )
+                    cache.putCached(resolution)
+                    return@withContext resolution
+                }
+            }
+
+            val resolved = runCatching {
+                provider.resolvePoster(anime, forceRefresh = forceRefresh)
+            }.getOrElse { err ->
+                Log.w(TAG, "Poster resolution failed for '${anime.preferredTitle}': ${err.message}")
+                PosterResolution(
                     animeId = anime.id,
-                    imdbId = existingImdb,
-                    primaryUrl = url,
                     fallbackUrl = fallback,
                     resolvedAt = System.currentTimeMillis(),
                 )
-                cache.putCached(resolution)
-                return resolution
             }
-        }
 
-        val resolved = runCatching {
-            provider.resolvePoster(anime, forceRefresh = forceRefresh)
-        }.getOrElse { err ->
-            Log.w(TAG, "Poster resolution failed for '${anime.preferredTitle}': ${err.message}")
-            PosterResolution(
-                animeId = anime.id,
-                fallbackUrl = fallback,
-                resolvedAt = System.currentTimeMillis(),
+            val activePrimary = BetterPosterUrl.sanitized(resolved.primaryUrl)
+                ?.takeUnless { cache.isUrlMarkedFailed(it) }
+            val finalResolution = resolved.copy(
+                primaryUrl = activePrimary,
+                fallbackUrl = resolved.fallbackUrl ?: fallback,
             )
+            cache.putCached(finalResolution)
+            finalResolution
         }
-
-        val activePrimary = BetterPosterUrl.sanitized(resolved.primaryUrl)
-            ?.takeUnless { cache.isUrlMarkedFailed(it) }
-        val finalResolution = resolved.copy(
-            primaryUrl = activePrimary,
-            fallbackUrl = resolved.fallbackUrl ?: fallback,
-        )
-        cache.putCached(finalResolution)
-        return finalResolution
     }
 
     fun markBetterPosterFailed(url: String?) {

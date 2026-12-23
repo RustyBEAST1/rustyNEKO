@@ -1,5 +1,7 @@
 package com.rustyneko.app.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AnimeFormat(val label: String) {
     TV("TV"),
     TV_SHORT("TV Short"),
@@ -74,6 +76,7 @@ enum class AiringStatus(val label: String) {
  * Provider-neutral anime model. UI code only consumes this type (or its Room-backed persistence).
  * `id` is the local Room identity and is 0 before the anime is persisted.
  */
+@Immutable
 data class Anime(
     val id: Long = 0L,
     val anilistId: Int? = null,
@@ -123,9 +126,73 @@ data class Anime(
     fun withLocalId(localId: Long): Anime = copy(id = localId)
 }
 
+@Immutable
 data class AnimePage(
     val items: List<Anime>,
     val page: Int,
     val hasNextPage: Boolean,
     val total: Int? = null,
+)
+
+@Immutable
+data class AnimeRelation(
+    val relationType: String,
+    val anime: Anime,
+)
+
+@Immutable
+data class AnimeStaffMember(
+    val id: Int?,
+    val name: String,
+    val role: String,
+    val imageUrl: String? = null,
+)
+
+@Immutable
+data class AnimeCharacterEntry(
+    val id: Int?,
+    val name: String,
+    val role: String,
+    val imageUrl: String? = null,
+    val voiceActor: AnimeStaffMember? = null,
+)
+
+@Immutable
+data class StaffWork(
+    val role: String,
+    val anime: Anime,
+    val isNotable: Boolean = false,
+)
+
+@Immutable
+data class StaffProfile(
+    val id: Int,
+    val name: String,
+    val nativeName: String? = null,
+    val description: String? = null,
+    val imageUrl: String? = null,
+    val primaryOccupations: List<String> = emptyList(),
+    val notableWorks: List<StaffWork> = emptyList(),
+)
+
+@Immutable
+data class AnimeTrailer(
+    val id: String,
+    val site: String,
+    val thumbnailUrl: String?,
+    val watchUrl: String,
+)
+
+@Immutable
+data class AnimeExtras(
+    val staff: List<AnimeStaffMember> = emptyList(),
+    val characters: List<AnimeCharacterEntry> = emptyList(),
+    val trailer: AnimeTrailer? = null,
+)
+
+@Immutable
+data class AiringScheduleItem(
+    val anime: Anime,
+    val episode: Int,
+    val airingAtEpochSec: Long,
 )

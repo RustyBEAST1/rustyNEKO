@@ -1,6 +1,7 @@
 package com.rustyneko.app.ui.screens.search
 
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rustyneko.app.core.AppError
@@ -8,6 +9,7 @@ import com.rustyneko.app.core.AppResult
 import com.rustyneko.app.core.userMessage
 import com.rustyneko.app.data.repository.PreferencesRepositoryImpl
 import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.AnimeFormat
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.usecase.SearchAnimeUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,25 +23,50 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+enum class SearchSort(val label: String) {
+    RELEVANCE("Relevance"),
+    RATING_DESC("Highest Rated"),
+    YEAR_DESC("Newest"),
+    TITLE_ASC("Title A-Z"),
+}
+
+@Immutable
 data class SearchUiState(
     val query: String = "",
     val provider: Provider = Provider.ANILIST,
     val selectedGenre: String? = null,
+    val selectedFormat: AnimeFormat? = null,
+    val sort: SearchSort = SearchSort.RELEVANCE,
     val results: List<Anime> = emptyList(),
+    val visibleResults: List<Anime> = emptyList(),
     val page: Int = 1,
     val hasNextPage: Boolean = false,
     val history: List<String> = emptyList(),
+    val suggestions: List<String> = listOf("Frieren", "Attack on Titan", "Jujutsu Kaisen", "Cowboy Bebop", "Steins;Gate", "Chainsaw Man"),
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
 ) {
-    val visibleResults: List<Anime>
-        get() = if (selectedGenre == null) {
+    fun withRecomputedVisible(): SearchUiState {
+        val genreFiltered = if (selectedGenre == null) {
             results
         } else {
             results.filter { anime -> anime.genres.any { it.equals(selectedGenre, ignoreCase = true) } }
         }
+        val formatFiltered = if (selectedFormat == null) {
+            genreFiltered
+        } else {
+            genreFiltered.filter { it.format == selectedFormat }
+        }
+        val sorted = when (sort) {
+            SearchSort.RELEVANCE -> formatFiltered
+            SearchSort.RATING_DESC -> formatFiltered.sortedByDescending { it.averageRating ?: 0.0 }
+            SearchSort.YEAR_DESC -> formatFiltered.sortedByDescending { it.releaseYear ?: 0 }
+            SearchSort.TITLE_ASC -> formatFiltered.sortedBy { it.preferredTitle.lowercase() }
+        }
+        return copy(visibleResults = sorted)
+    }
 }
 
 @HiltViewModel
@@ -77,6 +104,7 @@ class SearchViewModel @Inject constructor(
             if (newQuery.isBlank()) {
                 _uiState.value = _uiState.value.copy(
                     results = emptyList(),
+                    visibleResults = emptyList(),
                     page = 1,
                     hasNextPage = false,
                     hasSearched = false,
@@ -128,6 +156,7 @@ class SearchViewModel @Inject constructor(
             provider = provider,
             selectedGenre = null,
             results = emptyList(),
+            visibleResults = emptyList(),
             page = 1,
             hasNextPage = false,
             errorMessage = null,
@@ -140,7 +169,25 @@ class SearchViewModel @Inject constructor(
 
     fun selectGenre(genre: String?) {
         val next = if (_uiState.value.selectedGenre == genre) null else genre
-        _uiState.value = _uiState.value.copy(selectedGenre = next)
+        _uiState.value = _uiState.value.copy(selectedGenre = next).withRecomputedVisible()
+    }
+
+    fun selectFormat(format: AnimeFormat?) {
+        val next = if (_uiState.value.selectedFormat == format) null else format
+        _uiState.value = _uiState.value.copy(selectedFormat = next).withRecomputedVisible()
+    }
+
+    fun selectSort(sort: SearchSort) {
+        if (sort == _uiState.value.sort) return
+        _uiState.value = _uiState.value.copy(sort = sort).withRecomputedVisible()
+    }
+
+    fun clearFilters() {
+        _uiState.value = _uiState.value.copy(
+            selectedGenre = null,
+            selectedFormat = null,
+            sort = SearchSort.RELEVANCE,
+        ).withRecomputedVisible()
     }
 
     private fun launchSearch(query: String, page: Int, saveHistory: Boolean) {
@@ -176,7 +223,7 @@ class SearchViewModel @Inject constructor(
                         isLoadingMore = false,
                         hasSearched = true,
                         errorMessage = null,
-                    )
+                    ).withRecomputedVisible()
                 }
 
                 is AppResult.Failure -> {

@@ -1,30 +1,39 @@
 package com.rustyneko.app.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rustyneko.app.domain.model.AppearanceSettings
 import com.rustyneko.app.domain.model.GlassIntensity
 
+@Immutable
 data class LiquidGlassTokens(
     val isDark: Boolean,
     val surfaceFill: Color,
@@ -107,71 +116,159 @@ fun rememberLiquidGlassTokens(
 
 /**
  * Compose-native Liquid Glass surface modifier driven by [AppearanceSettings].
+ * Implemented via [ModifierNodeElement] + [DrawModifierNode] to eliminate `composed`
+ * subcomposition overhead and cache gradient brushes across frames.
  */
 fun Modifier.liquidGlass(
     shape: Shape? = null,
     elevated: Boolean = false,
     tint: Color? = null,
     elevation: Dp = if (elevated) 10.dp else 4.dp,
-): Modifier = composed {
-    val tokens = LocalLiquidGlass.current
-    val dims = LocalAppDimensions.current
-    val resolvedShape = shape ?: RoundedCornerShape(dims.cardCornerRadius)
-    val baseFill = if (elevated) tokens.elevatedFill else tokens.surfaceFill
-    val effectiveTint = if (tokens.simplified) {
-        Color.Transparent
-    } else {
-        tint?.copy(alpha = if (tokens.isDark) 0.18f else 0.12f) ?: tokens.ambientTint
-    }
-    val borderBrush = Brush.linearGradient(
-        colors = listOf(tokens.specularStart, tokens.borderColor, tokens.specularEnd),
-        start = Offset.Zero,
-        end = Offset(600f, 600f),
-    )
+): Modifier {
+    val base = if (shape != null) this.clip(shape) else this
+    return base.then(LiquidGlassElement(shape = shape, elevated = elevated, tint = tint, elevation = elevation))
+}
 
-    val withShadow = if (tokens.showDepthShadow) {
-        this.shadow(
-            elevation = elevation,
-            shape = resolvedShape,
-            ambientColor = tokens.shadowColor,
-            spotColor = tokens.shadowColor,
-        )
-    } else {
-        this
+private data class LiquidGlassElement(
+    val shape: Shape?,
+    val elevated: Boolean,
+    val tint: Color?,
+    val elevation: Dp,
+) : ModifierNodeElement<LiquidGlassNode>() {
+    override fun create(): LiquidGlassNode = LiquidGlassNode(shape, elevated, tint, elevation)
+
+    override fun update(node: LiquidGlassNode) {
+        node.shape = shape
+        node.elevated = elevated
+        node.tint = tint
+        node.elevation = elevation
+        node.invalidateCache()
     }
 
-    withShadow
-        .clip(resolvedShape)
-        .background(baseFill, resolvedShape)
-        .then(
-            if (effectiveTint != Color.Transparent) {
-                Modifier.background(
-                    brush = Brush.verticalGradient(colors = listOf(effectiveTint, Color.Transparent)),
-                    shape = resolvedShape,
+    override fun InspectorInfo.inspectableProperties() {
+        name = "liquidGlass"
+        properties["elevated"] = elevated
+        properties["tint"] = tint
+        properties["elevation"] = elevation
+    }
+}
+
+private class LiquidGlassNode(
+    var shape: Shape?,
+    var elevated: Boolean,
+    var tint: Color?,
+    var elevation: Dp,
+) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var cachedTokens: LiquidGlassTokens? = null
+    private var cachedTintColor: Color? = null
+    private var cachedBorderBrush: Brush? = null
+    private var cachedTintBrush: Brush? = null
+    private var cachedSpecularBrush: Brush? = null
+    private var cachedSize: Size = Size.Unspecified
+    private var cachedShape: Shape? = null
+    private var cachedOutline: Outline? = null
+    private var cachedClipPath: Path? = null
+
+    fun invalidateCache() {
+        cachedTokens = null
+        cachedTintBrush = null
+        cachedOutline = null
+        cachedClipPath = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        val tokens = currentValueOf(LocalLiquidGlass)
+        val dims = currentValueOf(LocalAppDimensions)
+        val resolvedShape = shape ?: RoundedCornerShape(dims.cardCornerRadius)
+        val baseFill = if (elevated) tokens.elevatedFill else tokens.surfaceFill
+        val effectiveTint = if (tokens.simplified) {
+            Color.Transparent
+        } else {
+            tint?.copy(alpha = if (tokens.isDark) 0.18f else 0.12f) ?: tokens.ambientTint
+        }
+
+        if (cachedTokens != tokens) {
+            cachedTokens = tokens
+            cachedBorderBrush = Brush.linearGradient(
+                colors = listOf(tokens.specularStart, tokens.borderColor, tokens.specularEnd),
+                start = Offset.Zero,
+                end = Offset(600f, 600f),
+            )
+            cachedSpecularBrush = Brush.horizontalGradient(
+                colors = listOf(Color.Transparent, tokens.specularStart, Color.Transparent),
+            )
+        }
+        if (cachedTintColor != effectiveTint) {
+            cachedTintColor = effectiveTint
+            cachedTintBrush = if (effectiveTint != Color.Transparent) {
+                Brush.verticalGradient(colors = listOf(effectiveTint, Color.Transparent))
+            } else {
+                null
+            }
+        }
+        if (cachedSize != size || cachedShape != resolvedShape || cachedOutline == null) {
+            cachedSize = size
+            cachedShape = resolvedShape
+            val outline = resolvedShape.createOutline(size, layoutDirection, this)
+            cachedOutline = outline
+            cachedClipPath = if (shape == null) {
+                when (outline) {
+                    is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+                    is Outline.Generic -> outline.path
+                    is Outline.Rectangle -> null
+                }
+            } else {
+                null
+            }
+        }
+
+        val outline = cachedOutline!!
+        val clipPath = cachedClipPath
+        if (clipPath != null) {
+            clipPath(clipPath) { this@draw.drawGlass(outline, baseFill, tokens) }
+        } else if (shape == null) {
+            clipRect { this@draw.drawGlass(outline, baseFill, tokens) }
+        } else {
+            drawGlass(outline, baseFill, tokens)
+        }
+    }
+
+    private fun ContentDrawScope.drawGlass(
+        outline: Outline,
+        baseFill: Color,
+        tokens: LiquidGlassTokens,
+    ) {
+        drawOutline(outline = outline, color = baseFill)
+        cachedTintBrush?.let { brush ->
+            drawOutline(outline = outline, brush = brush)
+        }
+        drawContent()
+        if (tokens.showBorderHighlight) {
+            val y = 1.dp.toPx()
+            cachedSpecularBrush?.let { specBrush ->
+                drawLine(
+                    brush = specBrush,
+                    start = Offset(size.width * 0.08f, y),
+                    end = Offset(size.width * 0.92f, y),
+                    strokeWidth = y,
                 )
-            } else {
-                Modifier
-            },
-        )
-        .then(
-            if (tokens.showBorderHighlight) {
-                Modifier
-                    .drawWithContent {
-                        drawContent()
-                        drawLine(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, tokens.specularStart, Color.Transparent),
-                            ),
-                            start = Offset(size.width * 0.08f, 1.dp.toPx()),
-                            end = Offset(size.width * 0.92f, 1.dp.toPx()),
-                            strokeWidth = 1.dp.toPx(),
-                        )
-                    }
-                    .border(BorderStroke(1.dp, borderBrush), resolvedShape)
-            } else {
-                Modifier.border(BorderStroke(0.75.dp, tokens.borderColor), resolvedShape)
-            },
-        )
+            }
+            cachedBorderBrush?.let { borderBrush ->
+                drawOutline(
+                    outline = outline,
+                    brush = borderBrush,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+        } else {
+            drawOutline(
+                outline = outline,
+                color = tokens.borderColor,
+                style = Stroke(width = 0.75.dp.toPx()),
+            )
+        }
+    }
 }
 
 fun supportsNativeBlur(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S

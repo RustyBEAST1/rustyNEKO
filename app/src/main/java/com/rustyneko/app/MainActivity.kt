@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.rustyneko.app.core.AppResult
@@ -20,6 +22,7 @@ import com.rustyneko.app.domain.usecase.SyncProviderUseCase
 import com.rustyneko.app.ui.navigation.RustyNekoAppShell
 import com.rustyneko.app.ui.theme.LocalPosterRepository
 import com.rustyneko.app.ui.theme.RustyNekoTheme
+import com.rustyneko.app.widget.WidgetUpdateHelper
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,10 +35,12 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var syncProvider: SyncProviderUseCase
     @Inject lateinit var betterPosterRepository: BetterPosterRepository
 
+    private var widgetAnimeId by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleOAuthIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val appearance by preferencesRepository.observeAppearance()
@@ -43,7 +48,10 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(LocalPosterRepository provides betterPosterRepository) {
                 RustyNekoTheme(appearance = appearance) {
-                    RustyNekoAppShell()
+                    RustyNekoAppShell(
+                        pendingAnimeId = widgetAnimeId,
+                        onPendingAnimeConsumed = { widgetAnimeId = null },
+                    )
                 }
             }
         }
@@ -52,6 +60,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val extraAnimeId = intent?.getLongExtra(WidgetUpdateHelper.EXTRA_ANIME_ID, -1L) ?: -1L
+        if (extraAnimeId > 0L) {
+            widgetAnimeId = extraAnimeId
+        }
         handleOAuthIntent(intent)
     }
 

@@ -69,4 +69,6 @@ class BetterPosterRepository @Inject constructor(
     fun markBetterPosterFailed(url: String?) {
         posterResolver.markBetterPosterFailed(url)
     }
+
+    fun isUrlMarkedFailed(url: String?): Boolean = posterCache.isUrlMarkedFailed(url)
 }

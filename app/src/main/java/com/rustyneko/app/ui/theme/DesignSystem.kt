@@ -1,24 +1,29 @@
 package com.rustyneko.app.ui.theme
 
 import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +35,8 @@ import com.rustyneko.app.domain.model.AnimationIntensity
 import com.rustyneko.app.domain.model.AppearanceSettings
 import com.rustyneko.app.domain.model.FontWeightPreset
 import com.rustyneko.app.domain.model.LayoutDensity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 val LocalAppearanceSettings = staticCompositionLocalOf { AppearanceSettings() }
 val LocalAppSpacing = staticCompositionLocalOf { AppSpacing() }
@@ -128,17 +135,99 @@ fun rememberReducedMotion(): Boolean {
 fun Modifier.pressScale(
     interactionSource: MutableInteractionSource,
     targetScale: Float = 0.97f,
-): Modifier = composed {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val reduced = rememberReducedMotion()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) targetScale else 1f,
-        animationSpec = AppMotion.standardTween(140),
-        label = "pressScale",
-    )
-    this.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+): Modifier = this.then(PressScaleElement(interactionSource, targetScale))
+
+private data class PressScaleElement(
+    val interactionSource: MutableInteractionSource,
+    val targetScale: Float,
+) : ModifierNodeElement<PressScaleNode>() {
+    override fun create(): PressScaleNode = PressScaleNode(interactionSource, targetScale)
+
+    override fun update(node: PressScaleNode) {
+        node.updateParams(interactionSource, targetScale)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "pressScale"
+        properties["targetScale"] = targetScale
+    }
+}
+
+private class PressScaleNode(
+    private var interactionSource: MutableInteractionSource,
+    private var targetScale: Float,
+) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val scaleAnim = Animatable(1f)
+    private var collectJob: Job? = null
+
+    override fun onAttach() {
+        restartCollection()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+    }
+
+    fun updateParams(newSource: MutableInteractionSource, newTargetScale: Float) {
+        targetScale = newTargetScale
+        if (interactionSource !== newSource) {
+            interactionSource = newSource
+            if (isAttached) restartCollection()
+        }
+    }
+
+    private fun restartCollection() {
+        collectJob?.cancel()
+        collectJob = coroutineScope.launch {
+            var animJob: Job? = null
+            interactionSource.interactions.collect { interaction ->
+                val settings = currentValueOf(LocalAppearanceSettings)
+                val reduced = AppMotion.isReducedMotion() ||
+                    settings.reducedMotionOverride ||
+                    settings.animationIntensity == AnimationIntensity.REDUCED
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        animJob?.cancel()
+                        if (reduced) {
+                            scaleAnim.snapTo(1f)
+                            invalidateDraw()
+                        } else {
+                            animJob = launch {
+                                scaleAnim.animateTo(
+                                    targetValue = targetScale,
+                                    animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                ) { invalidateDraw() }
+                            }
+                        }
+                    }
+
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        animJob?.cancel()
+                        if (scaleAnim.value != 1f) {
+                            animJob = launch {
+                                scaleAnim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                ) { invalidateDraw() }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val currentScale = scaleAnim.value
+        if (currentScale == 1f) {
+            drawContent()
+        } else {
+            scale(scaleX = currentScale, scaleY = currentScale) {
+                this@draw.drawContent()
+            }
+        }
     }
 }
 

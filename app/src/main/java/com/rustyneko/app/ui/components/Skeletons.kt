@@ -28,10 +28,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shape
@@ -41,6 +48,57 @@ import com.rustyneko.app.ui.theme.LocalAppDimensions
 import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.LocalLiquidGlass
 import com.rustyneko.app.ui.theme.rememberReducedMotion
+
+object SharedShimmerClock {
+    private val activeCount = mutableIntStateOf(0)
+    val offset = mutableFloatStateOf(-250f)
+    val elapsedMs = mutableLongStateOf(0L)
+
+    fun register() {
+        activeCount.intValue += 1
+    }
+
+    fun unregister() {
+        activeCount.intValue = (activeCount.intValue - 1).coerceAtLeast(0)
+    }
+
+    @Composable
+    fun Driver() {
+        val isActive = activeCount.intValue > 0
+        LaunchedEffect(isActive) {
+            if (!isActive) return@LaunchedEffect
+            val startMs = withFrameMillis { it }
+            while (true) {
+                withFrameMillis { now ->
+                    val totalElapsed = now - startMs
+                    elapsedMs.longValue = totalElapsed
+                    val elapsed = totalElapsed % 1350L
+                    val fraction = elapsed / 1350f
+                    offset.floatValue = -250f + fraction * 1200f
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CatPosterLoadingPlaceholder(
+    modifier: Modifier = Modifier,
+    shape: Shape? = null,
+    catSize: Dp = 32.dp,
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        SkeletonBone(modifier = Modifier.fillMaxSize(), shape = shape)
+        AnimatedRustyNekoCat(
+            size = catSize,
+            alpha = 0.78f,
+            useSharedClock = true,
+        )
+    }
+}
 
 @Composable
 fun SkeletonBone(
@@ -69,16 +127,11 @@ fun SkeletonBone(
         return
     }
 
-    val transition = rememberInfiniteTransition(label = "skeletonShimmer")
-    val translate by transition.animateFloat(
-        initialValue = -250f,
-        targetValue = 950f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1350, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "skeletonOffset",
-    )
+    DisposableEffect(Unit) {
+        SharedShimmerClock.register()
+        onDispose { SharedShimmerClock.unregister() }
+    }
+
     val highlight = if (tokens.isDark) {
         androidx.compose.ui.graphics.Color(0xFF252B3B)
     } else {
@@ -88,14 +141,17 @@ fun SkeletonBone(
     Box(
         modifier = modifier
             .clip(resolvedShape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(base, highlight, base),
-                    start = Offset(translate, 0f),
-                    end = Offset(translate + 240f, 240f),
-                ),
-            )
-            .background(accentTint),
+            .drawBehind {
+                val t = SharedShimmerClock.offset.floatValue
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(base, highlight, base),
+                        start = Offset(t, 0f),
+                        end = Offset(t + 240f, 240f),
+                    ),
+                )
+                drawRect(accentTint)
+            },
     )
 }
 
@@ -110,7 +166,7 @@ fun AnimePosterSkeleton(
         modifier = modifier.width(width),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SkeletonBone(
+        CatPosterLoadingPlaceholder(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio),
@@ -285,8 +341,9 @@ fun LibraryGridSkeleton(
 @Composable
 fun SearchResultSkeleton(
     modifier: Modifier = Modifier,
+    columns: GridCells = GridCells.Adaptive(140.dp),
 ) {
-    LibraryGridSkeleton(count = 6, modifier = modifier)
+    LibraryGridSkeleton(columns = columns, count = 6, modifier = modifier)
 }
 
 @Composable

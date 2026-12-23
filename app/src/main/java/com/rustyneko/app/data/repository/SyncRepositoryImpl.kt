@@ -7,10 +7,12 @@ import com.rustyneko.app.core.appCall
 import com.rustyneko.app.core.getOrThrow
 import com.rustyneko.app.core.userMessage
 import com.rustyneko.app.data.local.dao.AnimeDao
+import com.rustyneko.app.data.local.dao.FavouriteDao
 import com.rustyneko.app.data.local.dao.LibraryDao
 import com.rustyneko.app.data.local.dao.SyncConflictDao
 import com.rustyneko.app.data.local.dao.SyncHistoryDao
 import com.rustyneko.app.data.local.dao.SyncStateDao
+import com.rustyneko.app.data.local.entity.FavouriteEntity
 import com.rustyneko.app.data.local.entity.SyncConflictEntity
 import com.rustyneko.app.data.local.mapper.toDomain
 import com.rustyneko.app.data.local.mapper.toEntity
@@ -37,6 +39,7 @@ import com.rustyneko.app.domain.sync.SyncInput
 import com.rustyneko.app.domain.sync.SyncPlanner
 import com.rustyneko.app.domain.sync.TombstoneSyncState
 import com.rustyneko.app.domain.sync.TrackSnapshots
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -47,6 +50,7 @@ class SyncRepositoryImpl @Inject constructor(
     private val animeRepository: AnimeRepositoryImpl,
     private val animeDao: AnimeDao,
     private val libraryDao: LibraryDao,
+    private val favouriteDao: FavouriteDao,
     private val syncStateDao: SyncStateDao,
     private val syncConflictDao: SyncConflictDao,
     private val syncHistoryDao: SyncHistoryDao,
@@ -85,6 +89,9 @@ class SyncRepositoryImpl @Inject constructor(
     override suspend fun resolveConflict(conflictId: Long, resolution: ConflictResolution): AppResult<Unit> = appCall {
         val conflictEntity = syncConflictDao.getById(conflictId)
             ?: throw ProviderException(AppError.NotFound(detail = "Conflict $conflictId not found"))
+        if (conflictEntity.resolvedAt != null) {
+            return@appCall
+        }
         val conflict = conflictEntity.toDomain()
         val provider = conflict.provider
         val source = remoteSources[provider]
@@ -150,10 +157,12 @@ class SyncRepositoryImpl @Inject constructor(
                         lastModifiedProvider = provider,
                     )
                     libraryDao.upsert(updated.toEntity())
+                    syncFavouriteTable(conflict.animeId, updated.isFavourite, now)
                     syncStateDao.deleteTombstone(conflict.animeId)
                     upsertBaseline(provider, conflict.animeId, conflict.remoteEntryId, remoteState, now)
                 } else {
                     libraryDao.deleteByAnimeId(conflict.animeId)
+                    favouriteDao.delete(conflict.animeId)
                     syncStateDao.deleteTombstone(conflict.animeId)
                     syncStateDao.deleteBaseline(provider, conflict.animeId)
                 }
@@ -232,6 +241,7 @@ class SyncRepositoryImpl @Inject constructor(
                                 lastModifiedProvider = provider,
                             )
                             libraryDao.upsert(entry.toEntity())
+                            syncFavouriteTable(cachedAnime.id, entry.isFavourite, startedAt)
                             if (action.clearTombstone) {
                                 syncStateDao.deleteTombstone(cachedAnime.id)
                             }
@@ -253,12 +263,13 @@ class SyncRepositoryImpl @Inject constructor(
                                     isFavourite = action.remote.isFavourite,
                                     startDate = action.remote.startDate ?: existing.startDate,
                                     finishDate = action.remote.finishDate ?: existing.finishDate,
-                                    notes = action.remote.notes.ifBlank { existing.notes },
+                                    notes = action.remote.notes,
                                     updatedAt = action.remote.updatedAt ?: startedAt,
                                     dirtyProviders = existing.dirtyProviders - provider,
                                     lastModifiedProvider = provider,
                                 )
                                 libraryDao.upsert(updated.toEntity())
+                                syncFavouriteTable(action.animeId, updated.isFavourite, startedAt)
                                 syncStateDao.upsertBaseline(action.baseline.toEntity())
                                 pulled++
                             }
@@ -343,7 +354,9 @@ class SyncRepositoryImpl @Inject constructor(
                         }
 
                         is SyncAction.Conflict -> {
+                            val existingId = syncConflictDao.findUnresolved(provider, action.animeId)?.id ?: 0L
                             val entity = SyncConflictEntity(
+                                id = existingId,
                                 provider = provider,
                                 animeId = action.animeId,
                                 animeTitle = action.animeTitle,
@@ -358,11 +371,13 @@ class SyncRepositoryImpl @Inject constructor(
                                 detectedAt = startedAt,
                             )
                             val id = syncConflictDao.upsert(entity)
-                            createdConflicts += entity.copy(id = id).toDomain()
+                            val finalId = if (existingId != 0L) existingId else id
+                            createdConflicts += entity.copy(id = finalId).toDomain()
                             conflicts++
                         }
                     }
-                }.onFailure {
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
                     failed++
                 }
             }
@@ -390,6 +405,7 @@ class SyncRepositoryImpl @Inject constructor(
             val id = syncHistoryDao.insert(record.toEntity())
             SyncSummary(provider = provider, record = record.copy(id = id), conflicts = createdConflicts)
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             val message = (t as? ProviderException)?.error?.userMessage() ?: t.message ?: "Sync failed"
             val record = SyncRecord(
                 provider = provider,
@@ -402,6 +418,14 @@ class SyncRepositoryImpl @Inject constructor(
             )
             val id = syncHistoryDao.insert(record.toEntity())
             SyncSummary(provider = provider, record = record.copy(id = id))
+        }
+    }
+
+    private suspend fun syncFavouriteTable(animeId: Long, isFavourite: Boolean, now: Long) {
+        if (isFavourite) {
+            favouriteDao.upsert(FavouriteEntity(animeId = animeId, createdAt = now))
+        } else {
+            favouriteDao.delete(animeId)
         }
     }
 

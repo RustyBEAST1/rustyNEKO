@@ -56,6 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -525,7 +530,10 @@ private fun LiveAppearancePreview(settings: AppearanceSettings) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     ExpressiveProgressBar(current = 18, total = 28)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Button(
                             onClick = {},
                             shape = CircleShape,
@@ -615,14 +623,27 @@ private fun CustomAccentPicker(
 
 @Composable
 private fun ColorSwatchCircle(hex: Long, selected: Boolean, onClick: () -> Unit) {
+    val label = "#${hex.toString(16).uppercase().takeLast(6)}"
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(Color(hex.toInt()))
-            .then(if (selected) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier)
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                this.selected = selected
+                contentDescription = "Color swatch $label"
+            }
             .clickable(onClick = onClick),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color(hex.toInt()))
+                .then(if (selected) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier),
+        )
+    }
 }
 
 @Composable

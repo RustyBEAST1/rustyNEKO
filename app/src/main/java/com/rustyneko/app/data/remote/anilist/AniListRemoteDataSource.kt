@@ -10,14 +10,18 @@ import com.rustyneko.app.data.remote.obj
 import com.rustyneko.app.data.remote.objOrNull
 import com.rustyneko.app.data.remote.str
 import com.rustyneko.app.data.remote.stringOrNull
+import com.rustyneko.app.domain.model.AiringScheduleItem
 import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.AnimeExtras
 import com.rustyneko.app.domain.model.AnimePage
+import com.rustyneko.app.domain.model.AnimeRelation
 import com.rustyneko.app.domain.model.AnimeSeason
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.RemoteAccount
 import com.rustyneko.app.domain.model.RemoteLibraryDataSource
 import com.rustyneko.app.domain.model.RemoteListUpdate
 import com.rustyneko.app.domain.model.RemoteTrack
+import com.rustyneko.app.domain.model.StaffProfile
 import com.rustyneko.app.domain.repository.ProviderDataSource
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -53,6 +57,49 @@ class AniListRemoteDataSource @Inject constructor(
         val data = client.query(DETAILS_DOCUMENT, buildJsonObject { put("id", id) })
         val media = data.obj("Media") ?: throw ProviderException(AppError.NotFound(provider))
         return AniListMapper.toAnime(media) ?: throw ProviderException(AppError.Parse(provider, "AniList returned an anime without an ID."))
+    }
+
+    override suspend fun relatedAnime(remoteId: String): List<AnimeRelation> {
+        val id = remoteId.toIntOrNull() ?: return emptyList()
+        val data = client.query(RELATIONS_DOCUMENT, buildJsonObject { put("id", id) })
+        val media = data.obj("Media") ?: return emptyList()
+        return AniListMapper.toRelations(media)
+    }
+
+    override suspend fun animeExtras(anilistId: Int?, malId: Int?): AnimeExtras {
+        val data = when {
+            anilistId != null -> client.query(EXTRAS_DOCUMENT, buildJsonObject { put("id", anilistId) })
+            malId != null -> client.query(EXTRAS_BY_MAL_DOCUMENT, buildJsonObject { put("idMal", malId) })
+            else -> return AnimeExtras()
+        }
+        val media = data.obj("Media") ?: return AnimeExtras()
+        return AniListMapper.toExtras(media)
+    }
+
+    override suspend fun staffProfile(staffId: Int): StaffProfile? {
+        val data = client.query(STAFF_PROFILE_DOCUMENT, buildJsonObject { put("id", staffId) })
+        val staff = data.obj("Staff") ?: return null
+        return AniListMapper.toStaffProfile(staff)
+    }
+
+    override suspend fun airingSchedule(startEpochSec: Long, endEpochSec: Long): List<AiringScheduleItem> {
+        val items = mutableListOf<AiringScheduleItem>()
+        var page = 1
+        while (page <= 3) {
+            val data = client.query(
+                AIRING_SCHEDULE_DOCUMENT,
+                buildJsonObject {
+                    put("start", startEpochSec.toInt())
+                    put("end", endEpochSec.toInt())
+                    put("page", page)
+                },
+            )
+            val pageObj = data.obj("Page") ?: break
+            items += AniListMapper.toAiringSchedule(pageObj)
+            if (pageObj.obj("pageInfo")?.bool("hasNextPage") != true) break
+            page++
+        }
+        return items
     }
 
     override suspend fun trending(page: Int, perPage: Int): AnimePage =
@@ -270,6 +317,108 @@ class AniListRemoteDataSource @Inject constructor(
             }
         """.trimIndent()
 
+        val RELATIONS_QUERY = """
+            query (@id: Int) {
+              Media(id: @id, type: ANIME) {
+                relations {
+                  edges {
+                    relationType(version: 2)
+                    node {
+                      id
+                      idMal
+                      type
+                      title { romaji english native }
+                      format
+                      season
+                      seasonYear
+                      episodes
+                      status
+                      averageScore
+                      meanScore
+                      siteUrl
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        private const val EXTRAS_FIELDS = """
+            trailer { id site thumbnail }
+            staff(sort: [RELEVANCE, ID], perPage: 12) {
+              edges {
+                role
+                node {
+                  id
+                  name { full }
+                  image { medium }
+                }
+              }
+            }
+            characters(sort: [ROLE, RELEVANCE, ID], perPage: 16) {
+              edges {
+                role
+                node {
+                  id
+                  name { full }
+                  image { medium }
+                }
+                voiceActors(language: JAPANESE, sort: [RELEVANCE, ID]) {
+                  id
+                  name { full }
+                  image { medium }
+                }
+              }
+            }
+        """
+
+        val EXTRAS_QUERY = """
+            query (@id: Int) {
+              Media(id: @id, type: ANIME) {
+                $EXTRAS_FIELDS
+              }
+            }
+        """.trimIndent()
+
+        val EXTRAS_BY_MAL_QUERY = """
+            query (@idMal: Int) {
+              Media(idMal: @idMal, type: ANIME) {
+                $EXTRAS_FIELDS
+              }
+            }
+        """.trimIndent()
+
+        val STAFF_PROFILE_QUERY = """
+            query (@id: Int) {
+              Staff(id: @id) {
+                id
+                name { full native }
+                description(asHtml: false)
+                image { large medium }
+                primaryOccupations
+                staffMedia(sort: [SCORE_DESC, POPULARITY_DESC], perPage: 12) {
+                  edges {
+                    staffRole
+                    node {
+                      id
+                      idMal
+                      type
+                      title { romaji english native }
+                      format
+                      season
+                      seasonYear
+                      episodes
+                      status
+                      averageScore
+                      meanScore
+                      siteUrl
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
         const val GENRES_QUERY = "query { GenreCollection }"
         const val TAGS_QUERY = "query { MediaTagCollection { name } }"
         const val VIEWER_QUERY = "query { Viewer { id name avatar { large } } }"
@@ -307,6 +456,20 @@ class AniListRemoteDataSource @Inject constructor(
             }
         """.trimIndent()
 
+        val AIRING_SCHEDULE_QUERY = """
+            query (@start: Int, @end: Int, @page: Int) {
+              Page(page: @page, perPage: 50) {
+                pageInfo { hasNextPage }
+                airingSchedules(airingAt_greater: @start, airingAt_lesser: @end, sort: TIME) {
+                  id
+                  airingAt
+                  episode
+                  media { ...MediaFields }
+                }
+              }
+            }
+        """.trimIndent()
+
         val LIBRARY_QUERY = """
             query (@userId: Int, @page: Int, @perPage: Int) {
               Page(page: @page, perPage: @perPage) {
@@ -332,6 +495,11 @@ class AniListRemoteDataSource @Inject constructor(
         val POPULAR_DOCUMENT = gql(POPULAR_QUERY) + "\n" + MEDIA_FIELDS
         val SEASONAL_DOCUMENT = gql(SEASONAL_QUERY) + "\n" + MEDIA_FIELDS
         val DETAILS_DOCUMENT = gql(DETAILS_QUERY) + "\n" + MEDIA_FIELDS
+        val RELATIONS_DOCUMENT = gql(RELATIONS_QUERY)
+        val EXTRAS_DOCUMENT = gql(EXTRAS_QUERY)
+        val EXTRAS_BY_MAL_DOCUMENT = gql(EXTRAS_BY_MAL_QUERY)
+        val STAFF_PROFILE_DOCUMENT = gql(STAFF_PROFILE_QUERY)
+        val AIRING_SCHEDULE_DOCUMENT = gql(AIRING_SCHEDULE_QUERY) + "\n" + MEDIA_FIELDS
         val SAVE_DOCUMENT = gql(SAVE_MUTATION)
         val DELETE_DOCUMENT = gql(DELETE_MUTATION)
         val TOGGLE_FAVOURITE_DOCUMENT = gql(TOGGLE_FAVOURITE_MUTATION)

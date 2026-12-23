@@ -6,7 +6,12 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.rustyneko.app.data.local.entity.AchievementEntity
+import com.rustyneko.app.data.local.entity.AiringScheduleEntity
+import com.rustyneko.app.data.local.entity.AnimeCollectionEntity
 import com.rustyneko.app.data.local.entity.AnimeEntity
+import com.rustyneko.app.data.local.entity.AnimeJournalEntity
+import com.rustyneko.app.data.local.entity.CollectionEntryEntity
 import com.rustyneko.app.data.local.entity.CachedArtworkEntity
 import com.rustyneko.app.data.local.entity.ConnectedAccountEntity
 import com.rustyneko.app.data.local.entity.EpisodeProgressEntity
@@ -221,9 +226,96 @@ interface SyncConflictDao {
     @Query("SELECT * FROM sync_conflicts WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SyncConflictEntity?
 
+    @Query("SELECT * FROM sync_conflicts WHERE provider = :provider AND anime_id = :animeId AND resolved_at IS NULL LIMIT 1")
+    suspend fun findUnresolved(provider: Provider, animeId: Long): SyncConflictEntity?
+
     @Upsert
     suspend fun upsert(entity: SyncConflictEntity): Long
 
     @Query("UPDATE sync_conflicts SET resolved_at = :resolvedAt, resolution = :resolution WHERE id = :id")
     suspend fun markResolved(id: Long, resolvedAt: Long, resolution: com.rustyneko.app.domain.model.ConflictResolution)
+}
+
+@Dao
+interface AiringScheduleDao {
+    @Query("SELECT * FROM airing_schedule_cache WHERE airing_at BETWEEN :startEpochSec AND :endEpochSec ORDER BY airing_at ASC")
+    suspend fun getRange(startEpochSec: Long, endEpochSec: Long): List<AiringScheduleEntity>
+
+    @Upsert
+    suspend fun upsertAll(entries: List<AiringScheduleEntity>)
+
+    @Query("DELETE FROM airing_schedule_cache WHERE airing_at < :cutoffEpochSec")
+    suspend fun deleteBefore(cutoffEpochSec: Long)
+}
+
+@Dao
+interface CollectionDao {
+    @Query("SELECT * FROM anime_collections ORDER BY updated_at DESC")
+    fun observeAllCollections(): Flow<List<AnimeCollectionEntity>>
+
+    @Query("SELECT * FROM anime_collections ORDER BY updated_at DESC")
+    suspend fun getAllCollections(): List<AnimeCollectionEntity>
+
+    @Query("SELECT * FROM anime_collections WHERE id = :id LIMIT 1")
+    suspend fun getCollection(id: Long): AnimeCollectionEntity?
+
+    @Upsert
+    suspend fun upsertCollection(entity: AnimeCollectionEntity): Long
+
+    @Query("DELETE FROM anime_collections WHERE id = :id")
+    suspend fun deleteCollection(id: Long)
+
+    @Query("SELECT * FROM collection_entries WHERE collection_id = :collectionId ORDER BY position ASC, added_at ASC")
+    fun observeEntries(collectionId: Long): Flow<List<CollectionEntryEntity>>
+
+    @Query("SELECT * FROM collection_entries ORDER BY position ASC, added_at ASC")
+    fun observeAllEntries(): Flow<List<CollectionEntryEntity>>
+
+    @Query("SELECT * FROM collection_entries WHERE collection_id = :collectionId ORDER BY position ASC, added_at ASC")
+    suspend fun getEntries(collectionId: Long): List<CollectionEntryEntity>
+
+    @Query("SELECT * FROM collection_entries")
+    suspend fun getAllEntries(): List<CollectionEntryEntity>
+
+    @Upsert
+    suspend fun upsertEntry(entry: CollectionEntryEntity)
+
+    @Query("DELETE FROM collection_entries WHERE collection_id = :collectionId AND anime_id = :animeId")
+    suspend fun deleteEntry(collectionId: Long, animeId: Long)
+
+    @Query("DELETE FROM collection_entries WHERE collection_id = :collectionId")
+    suspend fun deleteEntriesForCollection(collectionId: Long)
+}
+
+@Dao
+interface JournalDao {
+    @Query("SELECT * FROM anime_journal_entries ORDER BY updated_at DESC")
+    fun observeAll(): Flow<List<AnimeJournalEntity>>
+
+    @Query("SELECT * FROM anime_journal_entries WHERE anime_id = :animeId ORDER BY updated_at DESC")
+    fun observeForAnime(animeId: Long): Flow<List<AnimeJournalEntity>>
+
+    @Query("SELECT * FROM anime_journal_entries ORDER BY updated_at DESC")
+    suspend fun getAll(): List<AnimeJournalEntity>
+
+    @Query("SELECT * FROM anime_journal_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): AnimeJournalEntity?
+
+    @Upsert
+    suspend fun upsert(entity: AnimeJournalEntity): Long
+
+    @Query("DELETE FROM anime_journal_entries WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface AchievementDao {
+    @Query("SELECT * FROM achievements ORDER BY unlocked_at DESC, id ASC")
+    fun observeAll(): Flow<List<AchievementEntity>>
+
+    @Query("SELECT * FROM achievements")
+    suspend fun getAll(): List<AchievementEntity>
+
+    @Upsert
+    suspend fun upsertAll(entries: List<AchievementEntity>)
 }

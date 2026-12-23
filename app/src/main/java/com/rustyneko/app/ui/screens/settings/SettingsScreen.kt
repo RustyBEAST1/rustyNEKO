@@ -1,5 +1,7 @@
 package com.rustyneko.app.ui.screens.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -36,7 +38,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rustyneko.app.BuildConfig
+import com.rustyneko.app.domain.model.AccentPalette
 import com.rustyneko.app.domain.model.ConflictPolicy
+import com.rustyneko.app.domain.model.ExtendedThemeMode
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.ThemeMode
 import com.rustyneko.app.ui.components.GlassPillChip
@@ -54,10 +58,49 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) viewModel.exportBackupToUri(uri)
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.prepareRestoreFromUri(uri)
+    }
+
     if (state.showKitsuLoginDialog) {
         KitsuSignInDialog(
             onDismiss = viewModel::dismissKitsuDialog,
             onConfirm = viewModel::signInKitsu,
+        )
+    }
+
+    state.pendingRestoreSummary?.let { summary ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelRestore,
+            title = { Text("Restore Backup?") },
+            text = {
+                Text(
+                    "Found $summary. Choose whether to overwrite matching local entries or only add missing items.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.confirmRestore(overwriteExisting = true) }) {
+                    Text("Restore & Overwrite")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = viewModel::cancelRestore) {
+                        Text("Cancel")
+                    }
+                    TextButton(onClick = { viewModel.confirmRestore(overwriteExisting = false) }) {
+                        Text("Merge Missing Only")
+                    }
+                }
+            },
         )
     }
 
@@ -119,12 +162,15 @@ fun SettingsScreen(
                             Text("Customize")
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { mode ->
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ExtendedThemeMode.entries.forEach { mode ->
                             GlassPillChip(
-                                label = mode.name.lowercase().replaceFirstChar { it.uppercase() },
-                                selected = state.preferences.themeMode == mode,
-                                onClick = { viewModel.setThemeMode(mode) },
+                                label = mode.label,
+                                selected = state.extendedThemeMode == mode,
+                                onClick = { viewModel.setExtendedThemeMode(mode) },
                             )
                         }
                     }
@@ -134,12 +180,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        AccentPreset.entries.forEach { preset ->
+                        AccentPalette.entries.forEach { palette ->
                             GlassPillChip(
-                                label = preset.label,
-                                selected = state.accentPreset == preset,
-                                onClick = { viewModel.setAccentPreset(preset) },
-                                accentColor = preset.primaryDark,
+                                label = palette.label,
+                                selected = state.accentPalette == palette,
+                                onClick = { viewModel.setAccentPalette(palette) },
                             )
                         }
                     }
@@ -160,6 +205,25 @@ fun SettingsScreen(
                         Switch(
                             checked = state.preferences.highQualityArtworkOnly,
                             onCheckedChange = viewModel::setHighQualityArtworkOnly,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Show Anime Trailers", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Display trailer thumbnails and watch links on anime details",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.showTrailers,
+                            onCheckedChange = viewModel::setShowTrailers,
                         )
                     }
                 }
@@ -256,6 +320,40 @@ fun SettingsScreen(
         item {
             GlassSurface(modifier = Modifier.fillMaxWidth(), elevated = true) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Backup & Restore", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Automatic local backup", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Saves a local JSON snapshot in app storage.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.autoBackupEnabled,
+                            onCheckedChange = viewModel::setAutoBackupEnabled,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { exportLauncher.launch("rustyneko-backup.json") },
+                            shape = CircleShape,
+                        ) {
+                            Text("Export Backup")
+                        }
+                        OutlinedButton(
+                            onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                            shape = CircleShape,
+                        ) {
+                            Text("Restore Backup")
+                        }
+                    }
+
                     Text("Data & About", style = MaterialTheme.typography.titleMedium)
                     OutlinedButton(
                         onClick = viewModel::clearSearchHistory,
@@ -263,9 +361,14 @@ fun SettingsScreen(
                     ) {
                         Text("Clear Search History")
                     }
-                    RustyNekoWordmark()
+                    RustyNekoWordmark(iconSize = 32.dp)
                     Text(
-                        text = "Version ${BuildConfig.VERSION_NAME} • Your anime. Your journey.",
+                        text = "rustyNEKO 2.0 • Version ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Your anime. Your journey.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

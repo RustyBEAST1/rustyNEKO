@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -22,6 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,8 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rustyneko.app.ui.components.AnimePosterCard
 import com.rustyneko.app.ui.components.EmptyStateView
+import com.rustyneko.app.ui.components.GlassPillChip
 import com.rustyneko.app.ui.components.GlassSurface
+import com.rustyneko.app.ui.components.StatisticsSkeleton
 import com.rustyneko.app.ui.theme.StatusCompleted
 import com.rustyneko.app.ui.theme.StatusDropped
 import com.rustyneko.app.ui.theme.StatusOnHold
@@ -42,9 +51,15 @@ import java.util.Locale
 @Composable
 fun StatisticsScreen(
     onBack: () -> Unit,
+    onOpenAnime: (Long) -> Unit = {},
     viewModel: StatisticsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    if (state.isLoading) {
+        StatisticsSkeleton()
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -112,7 +127,7 @@ fun StatisticsScreen(
                 )
                 StatCard(
                     title = "Watch Time",
-                    value = "${state.estimatedWatchHours}h",
+                    value = "${state.estimatedWatchHours}h (${String.format(Locale.US, "%.1fd", state.estimatedWatchDays)})",
                     modifier = Modifier.weight(1f),
                 )
                 StatCard(
@@ -156,12 +171,84 @@ fun StatisticsScreen(
             }
         }
 
-        if (state.monthlyActivity.isNotEmpty()) {
-            item {
+        if (state.favouriteStudios.isNotEmpty()) {
+            item(key = "stats_studios", contentType = "studios") {
+                GlassSurface(modifier = Modifier.fillMaxWidth(), elevated = true) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Favourite Studios", style = MaterialTheme.typography.titleMedium)
+                        val maxCount = state.favouriteStudios.maxOf { it.count }.coerceAtLeast(1)
+                        state.favouriteStudios.forEach { studio ->
+                            StatusBreakdownRow(
+                                label = studio.genre,
+                                count = studio.count,
+                                total = maxCount,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.highestRatedAnime.isNotEmpty()) {
+            item(key = "stats_top_rated", contentType = "top_rated") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Highest Rated",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(
+                            items = state.highestRatedAnime,
+                            key = { it.anime.id },
+                            contentType = { "top_rated_poster" },
+                        ) { rated ->
+                            AnimePosterCard(
+                                anime = rated.anime,
+                                onClick = { onOpenAnime(rated.anime.id) },
+                                cardWidth = 118.dp,
+                                badgeText = String.format(Locale.US, "%.1f", rated.rating),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.monthlyActivity.isNotEmpty() || state.yearlyActivity.isNotEmpty()) {
+            item(key = "stats_activity", contentType = "activity_chart") {
+                var showYearly by remember { mutableStateOf(false) }
+                val chartItems = if (showYearly && state.yearlyActivity.isNotEmpty()) {
+                    state.yearlyActivity
+                } else {
+                    state.monthlyActivity
+                }
                 GlassSurface(modifier = Modifier.fillMaxWidth(), elevated = true) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Monthly Activity", style = MaterialTheme.typography.titleMedium)
-                        val maxMonthly = state.monthlyActivity.maxOf { it.count }.coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (showYearly) "Yearly Activity" else "Monthly Activity",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                GlassPillChip(
+                                    label = "Monthly",
+                                    selected = !showYearly,
+                                    onClick = { showYearly = false },
+                                )
+                                GlassPillChip(
+                                    label = "Yearly",
+                                    selected = showYearly,
+                                    onClick = { showYearly = true },
+                                )
+                            }
+                        }
+                        val maxActivity = chartItems.maxOf { it.count }.coerceAtLeast(1)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -169,7 +256,7 @@ fun StatisticsScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.Bottom,
                         ) {
-                            state.monthlyActivity.forEach { item ->
+                            chartItems.forEach { item ->
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -178,11 +265,11 @@ fun StatisticsScreen(
                                         text = item.count.toString(),
                                         style = MaterialTheme.typography.labelSmall,
                                     )
-                                    val fraction = (item.count.toFloat() / maxMonthly.toFloat()).coerceIn(0.12f, 1f)
+                                    val fraction = (item.count.toFloat() / maxActivity.toFloat()).coerceIn(0.12f, 1f)
                                     Box(
                                         modifier = Modifier
                                             .height((72 * fraction).dp)
-                                            .fillMaxWidth(0.08f)
+                                            .width(14.dp)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary),
                                     )
@@ -207,12 +294,13 @@ private fun StatCard(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    GlassSurface(modifier = modifier, elevated = true) {
+    GlassSurface(modifier = modifier, elevated = true, contentPadding = PaddingValues(12.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(

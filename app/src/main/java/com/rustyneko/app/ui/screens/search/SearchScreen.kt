@@ -49,6 +49,7 @@ import com.rustyneko.app.ui.components.AnimePosterSkeleton
 import com.rustyneko.app.ui.components.EmptyStateView
 import com.rustyneko.app.ui.components.ErrorStateView
 import com.rustyneko.app.ui.components.GlassPillChip
+import com.rustyneko.app.ui.components.PrefetchBetterPosters
 import com.rustyneko.app.ui.components.SearchResultSkeleton
 import com.rustyneko.app.ui.components.gridCellsFor
 import com.rustyneko.app.ui.theme.LocalAppearanceSettings
@@ -68,6 +69,11 @@ fun SearchScreen(
     val spacing = LocalAppSpacing.current
     val gridState = rememberLazyGridState()
     val gridCells = gridCellsFor(appearance, dims)
+    PrefetchBetterPosters(gridState = gridState, items = state.visibleResults)
+
+    LaunchedEffect(state.provider, state.sort, state.selectedGenre, state.selectedFormat) {
+        gridState.scrollToItem(0)
+    }
 
     val shouldPrefetch = remember {
         derivedStateOf {
@@ -134,10 +140,46 @@ fun SearchScreen(
                 }
             }
 
-            val genres = state.results.flatMap { it.genres }.distinct().take(12)
+            val formats = remember(state.results) {
+                state.results.map { it.format }.filter { it.name != "UNKNOWN" }.distinct()
+            }
+            if (state.results.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(
+                        items = SearchSort.entries,
+                        key = { it.name },
+                        contentType = { "search_sort" },
+                    ) { sort ->
+                        GlassPillChip(
+                            label = sort.label,
+                            selected = state.sort == sort,
+                            onClick = { viewModel.selectSort(sort) },
+                        )
+                    }
+                    items(
+                        items = formats,
+                        key = { "fmt_${it.name}" },
+                        contentType = { "search_format" },
+                    ) { format ->
+                        GlassPillChip(
+                            label = format.label,
+                            selected = state.selectedFormat == format,
+                            onClick = { viewModel.selectFormat(format) },
+                        )
+                    }
+                }
+            }
+
+            val genres = remember(state.results) {
+                state.results.flatMap { it.genres }.distinct().take(12)
+            }
             if (genres.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(genres) { genre ->
+                    items(
+                        items = genres,
+                        key = { it },
+                        contentType = { "search_genre" },
+                    ) { genre ->
                         GlassPillChip(
                             label = genre,
                             selected = state.selectedGenre.equals(genre, ignoreCase = true),
@@ -150,13 +192,14 @@ fun SearchScreen(
 
         when {
             state.isLoading -> {
-                SearchResultSkeleton()
+                SearchResultSkeleton(columns = gridCells)
             }
 
             state.errorMessage != null -> {
                 ErrorStateView(
                     message = state.errorMessage!!,
                     onRetry = viewModel::submitSearch,
+                    modifier = Modifier.padding(bottom = 96.dp),
                 )
             }
 
@@ -164,7 +207,7 @@ fun SearchScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(start = 20.dp, end = 20.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (state.history.isNotEmpty()) {
@@ -194,20 +237,44 @@ fun SearchScreen(
                                 )
                             }
                         }
-                    } else {
-                        EmptyStateView(
-                            title = "Find your next obsession",
-                            message = "Search across AniList, MyAnimeList, or Kitsu.",
-                        )
+                    }
+
+                    Text(
+                        text = "Popular Suggestions",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.suggestions.forEach { term ->
+                            GlassPillChip(
+                                label = term,
+                                selected = false,
+                                onClick = { viewModel.selectHistory(term) },
+                            )
+                        }
                     }
                 }
             }
 
             state.hasSearched && state.visibleResults.isEmpty() -> {
-                EmptyStateView(
-                    title = "No results found",
-                    message = "No anime matched \"${state.query}\" on ${state.provider.displayName}.",
-                )
+                if (state.results.isNotEmpty() && (state.selectedGenre != null || state.selectedFormat != null)) {
+                    EmptyStateView(
+                        title = "No matching results",
+                        message = "Clear active filters to view all ${state.results.size} results.",
+                        actionLabel = "Clear Filters",
+                        onAction = viewModel::clearFilters,
+                        modifier = Modifier.padding(bottom = 96.dp),
+                    )
+                } else {
+                    EmptyStateView(
+                        title = "No results found",
+                        message = "No anime matched \"${state.query}\" on ${state.provider.displayName}.",
+                        modifier = Modifier.padding(bottom = 96.dp),
+                    )
+                }
             }
 
             else -> {
@@ -231,7 +298,7 @@ fun SearchScreen(
                         AnimePosterCard(
                             anime = anime,
                             onClick = { onOpenAnime(anime.id) },
-                            cardWidth = dims.posterWidth,
+                            cardWidth = null,
                         )
                     }
 

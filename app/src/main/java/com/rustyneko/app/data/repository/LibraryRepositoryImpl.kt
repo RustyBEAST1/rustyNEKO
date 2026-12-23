@@ -24,8 +24,12 @@ import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.TrackingStatus
 import com.rustyneko.app.domain.repository.LibraryRepository
 import com.rustyneko.app.domain.repository.applyQuery
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,10 +44,12 @@ class LibraryRepositoryImpl @Inject constructor(
     private val syncStateDao: SyncStateDao,
 ) : LibraryRepository {
 
+    private val mutationMutex = Mutex()
+
     override fun observeLibrary(query: LibraryQuery): Flow<List<LibraryItem>> =
-        libraryDao.observeAllWithAnime().map { list ->
-            list.map { it.toDomain() }.applyQuery(query)
-        }
+        libraryDao.observeAllWithAnime()
+            .map { list -> list.map { it.toDomain() }.applyQuery(query) }
+            .flowOn(Dispatchers.Default)
 
     override fun observeEntry(animeId: Long): Flow<LibraryEntry?> =
         libraryDao.observeByAnimeId(animeId).map { it?.entry?.toDomain() }
@@ -97,28 +103,44 @@ class LibraryRepositoryImpl @Inject constructor(
         )
         syncStateDao.deleteTombstone(cached.id)
         val rowId = libraryDao.upsert(entry.toEntity())
+        if (entry.isFavourite) {
+            favouriteDao.upsert(FavouriteEntity(animeId = cached.id, createdAt = now))
+        }
+        if (entry.currentEpisode > 0) {
+            for (epNum in 1..entry.currentEpisode) {
+                episodeProgressDao.insert(
+                    EpisodeProgressEntity(
+                        animeId = cached.id,
+                        episodeNumber = epNum,
+                        watchedAt = now,
+                    ),
+                )
+            }
+        }
         val finalId = if (entry.id != 0L) entry.id else rowId
         entry.copy(id = finalId)
     }
 
     override suspend fun removeAnime(animeId: Long): AppResult<Unit> = appCall {
-        val connected = connectedDirtySet()
-        val baselines = connected.filter { provider ->
-            syncStateDao.getBaseline(provider, animeId) != null
-        }.toSet()
+        mutationMutex.withLock {
+            val connected = connectedDirtySet()
+            val baselines = connected.filter { provider ->
+                syncStateDao.getBaseline(provider, animeId) != null
+            }.toSet()
 
-        if (baselines.isNotEmpty()) {
-            syncStateDao.upsertTombstone(
-                LibraryTombstoneEntity(
-                    animeId = animeId,
-                    dirtyProviders = baselines,
-                    deletedAt = System.currentTimeMillis(),
-                ),
-            )
+            if (baselines.isNotEmpty()) {
+                syncStateDao.upsertTombstone(
+                    LibraryTombstoneEntity(
+                        animeId = animeId,
+                        dirtyProviders = baselines,
+                        deletedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            libraryDao.deleteByAnimeId(animeId)
+            episodeProgressDao.deleteForAnime(animeId)
+            favouriteDao.delete(animeId)
         }
-        libraryDao.deleteByAnimeId(animeId)
-        episodeProgressDao.deleteForAnime(animeId)
-        favouriteDao.delete(animeId)
     }
 
     override suspend fun updateStatus(animeId: Long, status: TrackingStatus): AppResult<LibraryEntry> =
@@ -127,6 +149,18 @@ class LibraryRepositoryImpl @Inject constructor(
             val updatedEpisode = when {
                 status == TrackingStatus.COMPLETED && total != null -> total
                 else -> entry.currentEpisode
+            }
+            if (updatedEpisode > entry.currentEpisode) {
+                val now = System.currentTimeMillis()
+                for (epNum in (entry.currentEpisode + 1)..updatedEpisode) {
+                    episodeProgressDao.insert(
+                        EpisodeProgressEntity(
+                            animeId = animeId,
+                            episodeNumber = epNum,
+                            watchedAt = now,
+                        ),
+                    )
+                }
             }
             val start = entry.startDate ?: if (status == TrackingStatus.WATCHING) LocalDate.now() else null
             val finish = when (status) {
@@ -142,7 +176,8 @@ class LibraryRepositoryImpl @Inject constructor(
         }
 
     override suspend fun setProgress(animeId: Long, episode: Int, autoComplete: Boolean): AppResult<LibraryEntry> =
-        mutateEntry(animeId) { entry ->
+        mutationMutex.withLock {
+            mutateEntry(animeId) { entry ->
             val clamped = episode.coerceAtLeast(0).let { ep ->
                 entry.totalEpisodes?.let { maxEp -> ep.coerceAtMost(maxEp) } ?: ep
             }
@@ -173,6 +208,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 startDate = entry.startDate ?: if (clamped > 0) LocalDate.now() else null,
                 finishDate = if (autoCompleted) (entry.finishDate ?: LocalDate.now()) else entry.finishDate,
             )
+        }
         }
 
     override suspend fun incrementEpisode(animeId: Long): AppResult<LibraryEntry> {

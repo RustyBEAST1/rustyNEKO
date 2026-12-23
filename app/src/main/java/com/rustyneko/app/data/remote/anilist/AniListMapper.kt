@@ -10,10 +10,18 @@ import com.rustyneko.app.data.remote.objOrNull
 import com.rustyneko.app.data.remote.str
 import com.rustyneko.app.data.remote.stringOrNull
 import com.rustyneko.app.domain.artwork.ArtworkPolicy
+import com.rustyneko.app.domain.model.AiringScheduleItem
 import com.rustyneko.app.domain.model.AiringStatus
 import com.rustyneko.app.domain.model.Anime
+import com.rustyneko.app.domain.model.AnimeCharacterEntry
+import com.rustyneko.app.domain.model.AnimeExtras
 import com.rustyneko.app.domain.model.AnimeFormat
+import com.rustyneko.app.domain.model.AnimeRelation
 import com.rustyneko.app.domain.model.AnimeSeason
+import com.rustyneko.app.domain.model.AnimeStaffMember
+import com.rustyneko.app.domain.model.AnimeTrailer
+import com.rustyneko.app.domain.model.StaffProfile
+import com.rustyneko.app.domain.model.StaffWork
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.RemoteTrack
 import com.rustyneko.app.domain.model.TrackingStatus
@@ -141,4 +149,145 @@ internal object AniListMapper {
     }
 
     fun isFavourite(json: JsonObject): Boolean = json.bool("isFavourite") == true
+
+    fun toRelations(mediaJson: JsonObject): List<AnimeRelation> {
+        val edges = mediaJson.obj("relations")?.arr("edges") ?: return emptyList()
+        return edges.mapNotNull { el ->
+            val edge = el.objOrNull() ?: return@mapNotNull null
+            val node = edge.obj("node") ?: return@mapNotNull null
+            if (!node.str("type").equals("ANIME", ignoreCase = true)) return@mapNotNull null
+            val anime = toAnime(node) ?: return@mapNotNull null
+            val rawRel = edge.str("relationType")?.trim().orEmpty()
+            val label = when (rawRel.uppercase()) {
+                "PREQUEL" -> "Prequel"
+                "SEQUEL" -> "Sequel"
+                "PARENT" -> "Parent Story"
+                "SIDE_STORY" -> "Side Story"
+                "SPIN_OFF" -> "Spin-off"
+                "ALTERNATIVE" -> "Alternative"
+                "SUMMARY" -> "Summary"
+                "COMPILATION" -> "Compilation"
+                "CONTAINS" -> "Contains"
+                "CHARACTER" -> "Character"
+                "ADAPTATION" -> "Adaptation"
+                "OTHER" -> "Other"
+                "" -> "Related"
+                else -> rawRel.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+            }
+            AnimeRelation(relationType = label, anime = anime)
+        }
+    }
+
+    fun toExtras(mediaJson: JsonObject): AnimeExtras {
+        val staff = mediaJson.obj("staff")?.arr("edges").orEmpty().mapNotNull { el ->
+            val edge = el.objOrNull() ?: return@mapNotNull null
+            val node = edge.obj("node") ?: return@mapNotNull null
+            val name = node.obj("name")?.str("full")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val role = edge.str("role")?.takeIf { it.isNotBlank() } ?: "Staff"
+            val img = node.obj("image")?.str("medium")?.takeIf { it.startsWith("https://") }
+            AnimeStaffMember(
+                id = node.int("id"),
+                name = name,
+                role = role,
+                imageUrl = img,
+            )
+        }.distinctBy { "${it.id}:${it.role}" }
+
+        val characters = mediaJson.obj("characters")?.arr("edges").orEmpty().mapNotNull { el ->
+            val edge = el.objOrNull() ?: return@mapNotNull null
+            val node = edge.obj("node") ?: return@mapNotNull null
+            val name = node.obj("name")?.str("full")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val role = edge.str("role")?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Character"
+            val img = node.obj("image")?.str("medium")?.takeIf { it.startsWith("https://") }
+            val vaNode = edge.arr("voiceActors")?.firstOrNull()?.objOrNull()
+            val va = vaNode?.obj("name")?.str("full")?.takeIf { it.isNotBlank() }?.let { vaName ->
+                AnimeStaffMember(
+                    id = vaNode.int("id"),
+                    name = vaName,
+                    role = "Voice Actor (JP)",
+                    imageUrl = vaNode.obj("image")?.str("medium")?.takeIf { it.startsWith("https://") },
+                )
+            }
+            AnimeCharacterEntry(
+                id = node.int("id"),
+                name = name,
+                role = role,
+                imageUrl = img,
+                voiceActor = va,
+            )
+        }.distinctBy { "${it.id}:${it.name}" }
+
+        val trailerObj = mediaJson.obj("trailer")
+        val trailerId = trailerObj?.str("id")?.takeIf { it.isNotBlank() }
+        val trailerSite = trailerObj?.str("site")?.lowercase()
+        val trailer = if (trailerId != null && (trailerSite == "youtube" || trailerSite == "dailymotion")) {
+            val watchUrl = if (trailerSite == "youtube") {
+                "https://www.youtube.com/watch?v=$trailerId"
+            } else {
+                "https://www.dailymotion.com/video/$trailerId"
+            }
+            val thumb = trailerObj.str("thumbnail")?.takeIf { it.startsWith("https://") }
+                ?: if (trailerSite == "youtube") "https://i.ytimg.com/vi/$trailerId/hqdefault.jpg" else null
+            AnimeTrailer(
+                id = trailerId,
+                site = trailerSite.replaceFirstChar { it.uppercase() },
+                thumbnailUrl = thumb,
+                watchUrl = watchUrl,
+            )
+        } else {
+            null
+        }
+
+        return AnimeExtras(staff = staff, characters = characters, trailer = trailer)
+    }
+
+    fun toStaffProfile(staffJson: JsonObject): StaffProfile? {
+        val id = staffJson.int("id") ?: return null
+        val nameObj = staffJson.obj("name")
+        val full = nameObj?.str("full")?.takeIf { it.isNotBlank() } ?: return null
+        val native = nameObj.str("native")?.takeIf { it.isNotBlank() }
+        val desc = staffJson.str("description")?.takeIf { it.isNotBlank() }
+        val img = staffJson.obj("image")?.let { it.str("large") ?: it.str("medium") }
+            ?.takeIf { it.startsWith("https://") }
+        val occupations = staffJson.arr("primaryOccupations").orEmpty()
+            .mapNotNull { it.stringOrNull()?.takeIf(String::isNotBlank) }
+        val works = staffJson.obj("staffMedia")?.arr("edges").orEmpty().mapNotNull { el ->
+            val edge = el.objOrNull() ?: return@mapNotNull null
+            val node = edge.obj("node") ?: return@mapNotNull null
+            if (!node.str("type").equals("ANIME", ignoreCase = true)) return@mapNotNull null
+            val anime = toAnime(node) ?: return@mapNotNull null
+            val role = edge.str("staffRole")?.takeIf { it.isNotBlank() } ?: "Staff"
+            StaffWork(
+                role = role,
+                anime = anime,
+                isNotable = (anime.averageRating ?: 0.0) >= 7.8,
+            )
+        }.distinctBy { it.anime.anilistId ?: it.anime.title.lowercase() }
+
+        return StaffProfile(
+            id = id,
+            name = full,
+            nativeName = native,
+            description = desc,
+            imageUrl = img,
+            primaryOccupations = occupations,
+            notableWorks = works,
+        )
+    }
+
+    fun toAiringSchedule(pageObj: JsonObject): List<AiringScheduleItem> {
+        val schedules = pageObj.arr("airingSchedules") ?: return emptyList()
+        return schedules.mapNotNull { el ->
+            val obj = el.objOrNull() ?: return@mapNotNull null
+            val airingAt = obj.long("airingAt") ?: return@mapNotNull null
+            val episode = obj.int("episode") ?: return@mapNotNull null
+            val media = obj.obj("media") ?: return@mapNotNull null
+            val anime = toAnime(media) ?: return@mapNotNull null
+            AiringScheduleItem(
+                anime = anime,
+                episode = episode,
+                airingAtEpochSec = airingAt,
+            )
+        }
+    }
 }

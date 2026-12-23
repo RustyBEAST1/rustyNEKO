@@ -7,7 +7,11 @@ import com.rustyneko.app.data.artwork.BetterPosterApi
 import com.rustyneko.app.data.artwork.CinemetaApi
 import com.rustyneko.app.data.local.DatabaseMigrations
 import com.rustyneko.app.data.local.RustyNekoDatabase
+import com.rustyneko.app.data.local.dao.AchievementDao
+import com.rustyneko.app.data.local.dao.AiringScheduleDao
 import com.rustyneko.app.data.local.dao.AnimeDao
+import com.rustyneko.app.data.local.dao.CollectionDao
+import com.rustyneko.app.data.local.dao.JournalDao
 import com.rustyneko.app.data.local.dao.CachedArtworkDao
 import com.rustyneko.app.data.local.dao.ConnectedAccountDao
 import com.rustyneko.app.data.local.dao.EpisodeProgressDao
@@ -91,6 +95,10 @@ object DatabaseModule {
     @Provides fun provideCachedArtworkDao(db: RustyNekoDatabase): CachedArtworkDao = db.cachedArtworkDao()
     @Provides fun provideSyncStateDao(db: RustyNekoDatabase): SyncStateDao = db.syncStateDao()
     @Provides fun provideSyncConflictDao(db: RustyNekoDatabase): SyncConflictDao = db.syncConflictDao()
+    @Provides fun provideAiringScheduleDao(db: RustyNekoDatabase): AiringScheduleDao = db.airingScheduleDao()
+    @Provides fun provideCollectionDao(db: RustyNekoDatabase): CollectionDao = db.collectionDao()
+    @Provides fun provideJournalDao(db: RustyNekoDatabase): JournalDao = db.journalDao()
+    @Provides fun provideAchievementDao(db: RustyNekoDatabase): AchievementDao = db.achievementDao()
 }
 
 @Module

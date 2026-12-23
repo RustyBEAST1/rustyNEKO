@@ -18,13 +18,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +42,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -47,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -54,12 +61,18 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.rustyneko.app.R
 import com.rustyneko.app.data.artwork.BetterPosterUrl
@@ -125,11 +138,16 @@ fun GlassPillChip(
     val interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() }
     Box(
         modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
             .pressScale(interactionSource)
             .liquidGlass(shape = shape, elevated = selected, tint = tint, elevation = if (selected) 6.dp else 2.dp)
             .clip(shape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Tab
+                this.selected = selected
+            }
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -197,7 +215,7 @@ fun RatingBadge(
     ) {
         Icon(
             imageVector = Icons.Rounded.Star,
-            contentDescription = null,
+            contentDescription = "Rating",
             tint = RatingGold,
             modifier = Modifier.size(13.dp),
         )
@@ -273,21 +291,22 @@ fun ExpressiveProgressBar(
  * 2. If BetterPoster has no IMDb match or fails HTTP loading, silently falls back to the verified
  *    AniList/MAL/Kitsu high-quality image, or the local placeholder when unavailable.
  */
+private val DEFAULT_POSTER_SIZE = 480 to 720
+
 @Composable
 fun BetterPosterImage(
     anime: Anime,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    sizePx: Pair<Int, Int> = 480 to 720,
+    sizePx: Pair<Int, Int> = DEFAULT_POSTER_SIZE,
+    contentDescription: String? = anime.preferredTitle,
+    showTitlePlaceholder: Boolean = true,
     onResolvedUrl: ((String?) -> Unit)? = null,
 ) {
     val posterRepo = LocalPosterRepository.current
     val initialPrimary = remember(anime.id, anime.imdbId, anime.posterImage) {
-        BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage)
-    }
-    val initialFallback = remember(anime.id, anime.posterImage, anime.coverImage, anime.bannerImage) {
-        listOfNotNull(anime.posterImage, anime.coverImage, anime.bannerImage)
-            .firstOrNull { ArtworkPolicy.isValidImageUrl(it) }
+        (BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage))
+            ?.takeUnless { posterRepo?.isUrlMarkedFailed(it) == true }
     }
 
     val resolvedState by produceState(
@@ -295,7 +314,6 @@ fun BetterPosterImage(
             animeId = anime.id,
             imdbId = anime.imdbId,
             primaryUrl = initialPrimary,
-            fallbackUrl = initialFallback,
         ),
         key1 = anime.id,
         key2 = anime.imdbId,
@@ -307,44 +325,202 @@ fun BetterPosterImage(
             return@produceState
         }
         val resolution = posterRepo?.resolvePoster(anime)
-            ?: PosterResolution(animeId = anime.id, fallbackUrl = initialFallback)
-        value = true to resolution
-        onResolvedUrl?.invoke(resolution.primaryUrl ?: resolution.fallbackUrl ?: initialFallback)
+            ?: PosterResolution(animeId = anime.id)
+        val sanitizedResolution = resolution.copy(
+            primaryUrl = BetterPosterUrl.sanitized(resolution.primaryUrl)
+                ?.takeUnless { posterRepo?.isUrlMarkedFailed(it) == true },
+            fallbackUrl = null,
+        )
+        value = true to sanitizedResolution
+        onResolvedUrl?.invoke(sanitizedResolution.primaryUrl)
     }
 
     val (finished, resolution) = resolvedState
     var primaryFailed by remember(resolution.primaryUrl) { mutableStateOf(false) }
 
-    if (!finished && resolution.fallbackUrl == null) {
-        SkeletonBone(modifier = modifier)
-        return
+    val activeUrl = if (finished && !primaryFailed) {
+        BetterPosterUrl.sanitized(resolution.primaryUrl)
+    } else {
+        null
     }
 
-    val activeUrl = when {
-        !primaryFailed && resolution.primaryUrl != null -> resolution.primaryUrl
-        else -> resolution.fallbackUrl ?: initialFallback
-    }
-
-    AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current)
+    val context = LocalContext.current
+    val imageRequest = remember(activeUrl, sizePx.first, sizePx.second) {
+        ImageRequest.Builder(context)
             .data(activeUrl)
             .crossfade(true)
+            .allowRgb565(true)
             .size(sizePx.first, sizePx.second)
-            .build(),
-        contentDescription = anime.preferredTitle,
-        placeholder = painterResource(R.drawable.artwork_fallback),
-        error = painterResource(R.drawable.artwork_fallback),
-        fallback = painterResource(R.drawable.artwork_fallback),
-        onError = {
-            if (!primaryFailed && activeUrl == resolution.primaryUrl) {
-                posterRepo?.markBetterPosterFailed(resolution.primaryUrl)
-                primaryFailed = true
-                onResolvedUrl?.invoke(resolution.fallbackUrl ?: initialFallback)
+            .build()
+    }
+    var isImageLoading by remember(activeUrl) { mutableStateOf(false) }
+    var imageFailed by remember(activeUrl) { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        if (finished && activeUrl != null && !imageFailed) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = contentDescription,
+                onLoading = {
+                    isImageLoading = true
+                },
+                onSuccess = {
+                    isImageLoading = false
+                },
+                onError = {
+                    isImageLoading = false
+                    if (!primaryFailed) {
+                        posterRepo?.markBetterPosterFailed(activeUrl)
+                        primaryFailed = true
+                        onResolvedUrl?.invoke(null)
+                    } else {
+                        imageFailed = true
+                    }
+                },
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (!finished || (activeUrl != null && isImageLoading)) {
+            CatPosterLoadingPlaceholder(modifier = Modifier.fillMaxSize())
+        } else if (activeUrl == null || imageFailed) {
+            if (showTitlePlaceholder) {
+                PosterTitlePlaceholder(
+                    anime = anime,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
             }
-        },
-        contentScale = contentScale,
-        modifier = modifier,
-    )
+        }
+    }
+}
+
+@Composable
+fun PosterTitlePlaceholder(
+    anime: Anime,
+    modifier: Modifier = Modifier,
+) {
+    val bg = MaterialTheme.colorScheme.surfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    Box(
+        modifier = modifier
+            .drawWithCache {
+                val gradient = Brush.verticalGradient(
+                    colors = listOf(
+                        primary.copy(alpha = 0.16f),
+                        bg,
+                        bg.copy(alpha = 0.94f),
+                    ),
+                )
+                onDrawBehind { drawRect(brush = gradient) }
+            }
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            RustyNekoEmblem(
+                size = 24.dp,
+                alpha = 0.72f,
+            )
+            Text(
+                text = anime.preferredTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = onSurface,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = buildList {
+                anime.format.takeIf { it.name != "UNKNOWN" }?.let { add(it.label) }
+                anime.releaseYear?.let { add(it.toString()) }
+            }.joinToString(" • ")
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PrefetchBetterPosters(
+    listState: LazyListState,
+    items: List<Anime>,
+    prefetchCount: Int = 5,
+) {
+    val context = LocalContext.current
+    val posterRepo = LocalPosterRepository.current
+    val lastVisibleIndex by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+    }
+    LaunchedEffect(lastVisibleIndex, items) {
+        if (lastVisibleIndex < 0 || items.isEmpty()) return@LaunchedEffect
+        val start = (lastVisibleIndex + 1).coerceAtMost(items.size)
+        val end = (start + prefetchCount).coerceAtMost(items.size)
+        val loader = context.imageLoader
+        for (i in start until end) {
+            val anime = items[i]
+            val url = (BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage))
+                ?.takeUnless { posterRepo?.isUrlMarkedFailed(it) == true }
+                ?: continue
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .allowRgb565(true)
+                    .size(DEFAULT_POSTER_SIZE.first, DEFAULT_POSTER_SIZE.second)
+                    .build(),
+            )
+        }
+    }
+}
+
+@Composable
+fun PrefetchBetterPosters(
+    gridState: LazyGridState,
+    items: List<Anime>,
+    prefetchCount: Int = 6,
+) {
+    val context = LocalContext.current
+    val posterRepo = LocalPosterRepository.current
+    val lastVisibleIndex by remember(gridState) {
+        derivedStateOf { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+    }
+    LaunchedEffect(lastVisibleIndex, items) {
+        if (lastVisibleIndex < 0 || items.isEmpty()) return@LaunchedEffect
+        val start = (lastVisibleIndex + 1).coerceAtMost(items.size)
+        val end = (start + prefetchCount).coerceAtMost(items.size)
+        val loader = context.imageLoader
+        for (i in start until end) {
+            val anime = items[i]
+            val url = (BetterPosterUrl.forImdb(anime.imdbId) ?: BetterPosterUrl.sanitized(anime.posterImage))
+                ?.takeUnless { posterRepo?.isUrlMarkedFailed(it) == true }
+                ?: continue
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .allowRgb565(true)
+                    .size(DEFAULT_POSTER_SIZE.first, DEFAULT_POSTER_SIZE.second)
+                    .build(),
+            )
+        }
+    }
 }
 
 @Composable
@@ -352,7 +528,7 @@ fun AnimePosterCard(
     anime: Anime,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cardWidth: Dp = LocalAppDimensions.current.posterWidth,
+    cardWidth: Dp? = LocalAppDimensions.current.posterWidth,
     aspectRatio: Float = LocalAppDimensions.current.posterAspectRatio,
     badgeText: String? = null,
     isFavourite: Boolean = false,
@@ -362,7 +538,7 @@ fun AnimePosterCard(
     val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
-            .width(cardWidth)
+            .then(if (cardWidth != null) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
             .pressScale(interactionSource)
             .clip(cardShape)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
@@ -375,6 +551,7 @@ fun AnimePosterCard(
         ) {
             BetterPosterImage(
                 anime = anime,
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -384,11 +561,12 @@ fun AnimePosterCard(
                     .fillMaxWidth()
                     .height(54.dp)
                     .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
+                    .drawWithCache {
+                        val vignette = Brush.verticalGradient(
                             colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
-                        ),
-                    ),
+                        )
+                        onDrawBehind { drawRect(brush = vignette) }
+                    },
             )
 
             anime.averageRating?.let { rating ->
@@ -411,7 +589,7 @@ fun AnimePosterCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
-                        contentDescription = null,
+                        contentDescription = "Favourite",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp),
                     )
@@ -480,8 +658,8 @@ fun AtmosphereBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
+            .drawWithCache {
+                val radial = Brush.radialGradient(
                     colors = listOf(
                         atmosphere.accent.copy(alpha = glowAlpha),
                         atmosphere.surfaceTint.copy(alpha = glowAlpha * 0.3f),
@@ -489,8 +667,11 @@ fun AtmosphereBackdrop(
                     ),
                     center = Offset(300f, 180f),
                     radius = 1200f,
-                ),
-            ),
+                )
+                onDrawBehind {
+                    drawRect(brush = radial)
+                }
+            },
     )
 }
 
@@ -500,7 +681,7 @@ fun ShimmerBox(
     shape: Shape = RoundedCornerShape(18.dp),
 ) {
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
+    val translateState = transition.animateFloat(
         initialValue = -200f,
         targetValue = 900f,
         animationSpec = infiniteRepeatable(
@@ -516,13 +697,16 @@ fun ShimmerBox(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(base, highlight, base),
-                    start = Offset(translate, 0f),
-                    end = Offset(translate + 240f, 240f),
-                ),
-            ),
+            .drawBehind {
+                val t = translateState.value
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(base, highlight, base),
+                        start = Offset(t, 0f),
+                        end = Offset(t + 240f, 240f),
+                    ),
+                )
+            },
     )
 }
 

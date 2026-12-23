@@ -242,3 +242,63 @@ data class LibraryTombstoneEntity(
     @ColumnInfo(name = "dirty_providers") val dirtyProviders: Set<Provider>,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long,
 )
+
+@Entity(
+    tableName = "airing_schedule_cache",
+    indices = [Index(value = ["airing_at"])],
+)
+data class AiringScheduleEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "anime_id") val animeId: Long,
+    val episode: Int,
+    @ColumnInfo(name = "airing_at") val airingAt: Long,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+)
+
+@Entity(tableName = "anime_collections")
+data class AnimeCollectionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val description: String = "",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+@Entity(
+    tableName = "collection_entries",
+    primaryKeys = ["collection_id", "anime_id"],
+    indices = [Index(value = ["anime_id"])],
+)
+data class CollectionEntryEntity(
+    @ColumnInfo(name = "collection_id") val collectionId: Long,
+    @ColumnInfo(name = "anime_id") val animeId: Long,
+    val position: Int,
+    @ColumnInfo(name = "added_at") val addedAt: Long,
+)
+
+@Entity(
+    tableName = "anime_journal_entries",
+    indices = [Index(value = ["anime_id"])],
+)
+data class AnimeJournalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    @ColumnInfo(name = "anime_id") val animeId: Long,
+    val review: String = "",
+    @ColumnInfo(name = "private_notes") val privateNotes: String = "",
+    @ColumnInfo(name = "personal_rating") val personalRating: Double? = null,
+    @ColumnInfo(name = "favourite_characters") val favouriteCharacters: String = "",
+    @ColumnInfo(name = "memorable_moments") val memorableMoments: String = "",
+    @ColumnInfo(name = "favourite_episodes") val favouriteEpisodes: String = "",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+@Entity(tableName = "achievements")
+data class AchievementEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val description: String,
+    @ColumnInfo(name = "unlocked_at") val unlockedAt: Long? = null,
+    val progress: Int = 0,
+    val target: Int = 1,
+)

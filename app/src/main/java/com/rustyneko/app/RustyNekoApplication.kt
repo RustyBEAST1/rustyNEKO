@@ -1,6 +1,7 @@
 package com.rustyneko.app
 
 import android.app.Application
+import android.graphics.Bitmap
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -41,6 +42,8 @@ class RustyNekoApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .respectCacheHeaders(false)
             .crossfade(true)
             .build()
 }

@@ -1,5 +1,6 @@
 package com.rustyneko.app.domain.model
 
+import androidx.compose.runtime.Immutable
 import java.time.LocalDate
 
 enum class TrackingStatus(val label: String) {
@@ -19,6 +20,7 @@ enum class LibrarySort(val label: String) {
     START_DATE_DESC("Recently started"),
 }
 
+@Immutable
 data class LibraryQuery(
     val status: TrackingStatus? = null,
     val sort: LibrarySort = LibrarySort.UPDATED_DESC,
@@ -30,6 +32,7 @@ data class LibraryQuery(
  * Local tracking state for one anime. `dirtyProviders` lists connected providers that still need
  * this local value pushed; it is empty for an entry that came from a remote list and has not changed.
  */
+@Immutable
 data class LibraryEntry(
     val id: Long = 0L,
     val animeId: Long,
@@ -52,6 +55,7 @@ data class LibraryEntry(
         get() = totalEpisodes?.takeIf { it > 0 }?.let { (currentEpisode.toFloat() / it).coerceIn(0f, 1f) }
 }
 
+@Immutable
 data class LibraryItem(
     val entry: LibraryEntry,
     val anime: Anime,

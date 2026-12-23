@@ -34,6 +34,54 @@
                 <data android:scheme="rustyneko" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".widget.WatchingWidgetProvider"
+            android:exported="false"
+            android:label="rustyNEKO Watching">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_watching_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.EpisodeProgressWidgetProvider"
+            android:exported="false"
+            android:label="rustyNEKO Progress">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_progress_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.NextAiringWidgetProvider"
+            android:exported="false"
+            android:label="rustyNEKO Next Airing">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_next_airing_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.PosterWidgetProvider"
+            android:exported="false"
+            android:label="rustyNEKO Poster">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_poster_info" />
+        </receiver>
     </application>
 
 </manifest>

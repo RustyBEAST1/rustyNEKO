@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,10 +67,12 @@ import com.rustyneko.app.ui.components.GlassPillChip
 import com.rustyneko.app.ui.components.GlassSectionHeader
 import com.rustyneko.app.ui.components.GlassSurface
 import com.rustyneko.app.ui.components.HomeScreenSkeleton
+import com.rustyneko.app.ui.components.PrefetchBetterPosters
 import com.rustyneko.app.ui.components.RatingBadge
 import com.rustyneko.app.ui.components.RustyNekoWordmark
 import com.rustyneko.app.ui.theme.AnimeAtmosphere
 import com.rustyneko.app.ui.theme.AppMotion
+import com.rustyneko.app.ui.theme.LocalAppDimensions
 import com.rustyneko.app.ui.theme.LocalAppearanceSettings
 import com.rustyneko.app.ui.theme.LocalAppSpacing
 import com.rustyneko.app.ui.theme.animateAnimeAtmosphere
@@ -83,6 +87,8 @@ fun HomeScreen(
     onOpenAnime: (Long) -> Unit,
     onOpenDiscover: () -> Unit,
     onOpenLibrary: () -> Unit,
+    onOpenCalendar: () -> Unit = {},
+    onOpenRecommendations: () -> Unit = {},
     onOpenStatistics: () -> Unit,
     onOpenSettings: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
@@ -128,15 +134,23 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         RustyNekoWordmark()
                         Text(
                             text = "$greeting • Your anime. Your journey.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = onOpenCalendar,
+                            modifier = Modifier.liquidGlass(shape = CircleShape, elevated = false),
+                        ) {
+                            Icon(Icons.Rounded.CalendarMonth, contentDescription = "Release Calendar")
+                        }
                         IconButton(
                             onClick = onOpenStatistics,
                             modifier = Modifier.liquidGlass(shape = CircleShape, elevated = false),
@@ -290,16 +304,34 @@ fun HomeScreen(
                     HomeSectionType.RECENTLY_UPDATED -> {
                         if (state.recentlyUpdated.isNotEmpty()) {
                             item(key = "sec_recent", contentType = "anime_rail") {
+                                val recentAnime = remember(state.recentlyUpdated) {
+                                    state.recentlyUpdated.map { it.anime }
+                                }
                                 AnimeRailSection(
                                     title = "Recently Updated",
                                     subtitle = "Your latest library activity",
-                                    items = state.recentlyUpdated.map { it.anime },
+                                    items = recentAnime,
                                     onOpenAnime = onOpenAnime,
                                     onSeeAll = onOpenLibrary,
                                 )
                             }
                         }
                     }
+                }
+            }
+
+            if (state.recommendations.isNotEmpty()) {
+                item(key = "sec_recommendations", contentType = "anime_rail") {
+                    val recAnime = remember(state.recommendations) {
+                        state.recommendations.map { it.anime }
+                    }
+                    AnimeRailSection(
+                        title = "Recommended For You",
+                        subtitle = state.recommendations.firstOrNull()?.reason ?: "Picked from your taste",
+                        items = recAnime,
+                        onOpenAnime = onOpenAnime,
+                        onSeeAll = onOpenRecommendations,
+                    )
                 }
             }
 
@@ -317,6 +349,9 @@ fun HomeScreen(
     }
 }
 
+private val HERO_BG_SIZE = 900 to 1350
+private val HERO_THUMB_SIZE = 360 to 540
+
 @Composable
 private fun FeaturedAnimeCarousel(
     items: List<Anime>,
@@ -326,6 +361,7 @@ private fun FeaturedAnimeCarousel(
 ) {
     val pagerState = rememberPagerState(pageCount = { items.size })
     val reducedMotion = rememberReducedMotion()
+    val dims = LocalAppDimensions.current
 
     LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, items.size, reducedMotion) {
         if (items.size <= 1 || reducedMotion || pagerState.isScrollInProgress) return@LaunchedEffect
@@ -342,20 +378,21 @@ private fun FeaturedAnimeCarousel(
     ) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             contentPadding = PaddingValues(horizontal = 20.dp),
             pageSpacing = 14.dp,
             key = { index -> items[index].let { "${it.id}:${it.title}" } },
         ) { page ->
             val anime = items[page]
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
-            val scale = if (reducedMotion) 1f else lerp(0.94f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
-            val alpha = if (reducedMotion) 1f else lerp(0.75f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(276.dp)
+                    .height(dims.heroHeight)
                     .graphicsLayer {
+                        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+                        val scale = if (reducedMotion) 1f else lerp(0.94f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
+                        val alpha = if (reducedMotion) 1f else lerp(0.75f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
                         scaleX = scale
                         scaleY = scale
                         this.alpha = alpha
@@ -365,21 +402,24 @@ private fun FeaturedAnimeCarousel(
             ) {
                 BetterPosterImage(
                     anime = anime,
-                    sizePx = 900 to 1350,
+                    sizePx = HERO_BG_SIZE,
+                    contentDescription = null,
+                    showTitlePlaceholder = false,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
+                        .drawWithCache {
+                            val gradient = Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Black.copy(alpha = 0.10f),
                                     Color.Black.copy(alpha = 0.45f),
                                     Color.Black.copy(alpha = 0.90f),
                                 ),
-                            ),
-                        ),
+                            )
+                            onDrawBehind { drawRect(brush = gradient) }
+                        },
                 )
 
                 anime.averageRating?.let { rating ->
@@ -401,7 +441,7 @@ private fun FeaturedAnimeCarousel(
                 ) {
                     BetterPosterImage(
                         anime = anime,
-                        sizePx = 360 to 540,
+                        sizePx = HERO_THUMB_SIZE,
                         modifier = Modifier
                             .width(78.dp)
                             .aspectRatio(0.68f)
@@ -445,11 +485,16 @@ private fun FeaturedAnimeCarousel(
                             }
                             IconButton(
                                 onClick = { onAdd(anime) },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .liquidGlass(shape = CircleShape, elevated = true),
+                                modifier = Modifier.size(48.dp),
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "Add to Planning", tint = Color.White)
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .liquidGlass(shape = CircleShape, elevated = true),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Add to Planning", tint = Color.White)
+                                }
                             }
                         }
                     }
@@ -553,6 +598,8 @@ private fun AnimeRailSection(
     onSeeAll: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val railState = rememberLazyListState()
+        PrefetchBetterPosters(listState = railState, items = items)
         GlassSectionHeader(
             title = title,
             subtitle = subtitle,
@@ -560,10 +607,15 @@ private fun AnimeRailSection(
             onActionClick = onSeeAll,
         )
         LazyRow(
+            state = railState,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(items, key = { "${it.sourceProvider}:${it.id}:${it.title}" }) { anime ->
+            items(
+                items = items,
+                key = { "${it.sourceProvider}:${it.id}:${it.title}" },
+                contentType = { "anime_poster" },
+            ) { anime ->
                 AnimePosterCard(
                     anime = anime,
                     onClick = { onOpenAnime(anime.id) },

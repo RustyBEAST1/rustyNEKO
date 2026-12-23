@@ -11,6 +11,7 @@ import com.rustyneko.app.data.remote.stringOrNull
 import com.rustyneko.app.domain.model.AiringStatus
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimeFormat
+import com.rustyneko.app.domain.model.AnimeRelation
 import com.rustyneko.app.domain.model.AnimeSeason
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.RemoteTrack
@@ -70,6 +71,17 @@ internal object MalMapper {
             sourceProvider = Provider.MYANIMELIST,
             siteUrl = "https://myanimelist.net/anime/$id",
         )
+    }
+
+    fun toRelations(json: JsonObject): List<AnimeRelation> {
+        val related = json.arr("related_anime") ?: return emptyList()
+        return related.mapNotNull { el ->
+            val item = el.objOrNull() ?: return@mapNotNull null
+            val node = item.obj("node") ?: return@mapNotNull null
+            val anime = toAnime(node) ?: return@mapNotNull null
+            val label = item.str("relation_type_formatted")?.takeIf { it.isNotBlank() } ?: "Related"
+            AnimeRelation(relationType = label, anime = anime)
+        }
     }
 
     fun toRemoteTrack(item: JsonObject): RemoteTrack? {

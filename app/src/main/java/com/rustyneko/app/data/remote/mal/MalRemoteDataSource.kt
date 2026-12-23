@@ -10,6 +10,7 @@ import com.rustyneko.app.data.remote.objOrNull
 import com.rustyneko.app.data.remote.str
 import com.rustyneko.app.domain.model.Anime
 import com.rustyneko.app.domain.model.AnimePage
+import com.rustyneko.app.domain.model.AnimeRelation
 import com.rustyneko.app.domain.model.AnimeSeason
 import com.rustyneko.app.domain.model.Provider
 import com.rustyneko.app.domain.model.RemoteAccount
@@ -40,6 +41,12 @@ class MalRemoteDataSource @Inject constructor(
         val json = client.details(malId)
         return MalMapper.toAnime(json)
             ?: throw ProviderException(AppError.NotFound(Provider.MYANIMELIST, "Anime $remoteId not found"))
+    }
+
+    override suspend fun relatedAnime(remoteId: String): List<AnimeRelation> {
+        val malId = remoteId.toIntOrNull() ?: return emptyList()
+        val json = client.details(malId)
+        return MalMapper.toRelations(json)
     }
 
     override suspend fun trending(page: Int, perPage: Int): AnimePage {

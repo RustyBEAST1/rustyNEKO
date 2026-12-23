@@ -88,7 +88,7 @@ internal interface MalApi {
         const val DEFAULT_FIELDS =
             "id,title,main_picture,alternative_titles,start_date,synopsis,mean,media_type,status,genres,num_episodes,start_season,studios"
         const val DETAIL_FIELDS =
-            "$DEFAULT_FIELDS,pictures"
+            "$DEFAULT_FIELDS,pictures,related_anime{node{id,title,alternative_titles,media_type,num_episodes,start_season,mean},relation_type_formatted}"
     }
 }
 
